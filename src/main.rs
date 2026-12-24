@@ -307,6 +307,22 @@ fn timer(r: Reset, n: i64) -> String {
     }
 }
 
+/// The browser tab icon cannot see the page's colors, so it gets a copy of the logo with the tint written in.
+fn tint_tab_icon(accent: Option<(u16, u16)>, mono: bool) {
+    // The same three tints as --accent in style.css.
+    let color = match accent {
+        _ if mono => "#606060".to_string(),
+        Some((hue, chroma)) => format!("oklch(0.5 {} {hue})", chroma.min(200) as f64 / 1000.0),
+        None => "#5d4f8c".to_string(),
+    };
+    let svg = include_str!("../assets/logo.svg").replace("var(--accent, #606060)", &color);
+    let link = web_sys::window().and_then(|w| w.document()).and_then(|d| d.query_selector("link[rel=icon]").ok().flatten());
+    if let Some(link) = link {
+        let data = String::from(js_sys::encode_uri_component(&svg));
+        let _ = link.set_attribute("href", &format!("data:image/svg+xml,{data}"));
+    }
+}
+
 /// Twinkling stars behind the page. Fixed seed, so the sky is the same on every visit.
 fn sky() -> impl IntoView {
     let mut seed: u32 = 0x7E22_0517;
@@ -364,6 +380,7 @@ fn App() -> impl IntoView {
         let (accent, mono) = state.with(|s| (s.accent, !s.tinted));
         if let Some(root) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element()) {
             let _ = if mono { root.set_attribute("data-mono", "") } else { root.remove_attribute("data-mono") };
+            tint_tab_icon(accent, mono);
             match accent {
                 Some((hue, chroma)) => {
                     let style = format!("--hi-h:{hue};--hi-c:{}", chroma.min(200) as f64 / 1000.0);

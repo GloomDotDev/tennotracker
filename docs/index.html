@@ -10,14 +10,14 @@
   
   
 <script type="module">
-import init, * as bindings from './tennotracker-0a78391d6f25a141.js';
+import init, * as bindings from './tennotracker-3265ede52519d57e.js';
 
 window.wasmBindings = bindings;
 
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: './tennotracker-08ef07d60e4b30e5_bg.wasm' });
+    wasm = await init({ module_or_path: './tennotracker-4070da093861017d_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -81,6 +81,6 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       phone.addEventListener("change", () => menu() && open(false));
     })();
   </script>
-<link rel="modulepreload" href="./tennotracker-0a78391d6f25a141.js" crossorigin="anonymous" integrity="sha384-obMkEQ3sxANTxR5Fu31UsPF+EdgUsFu/c5G8s71vz9OEC1H/j3P2rNX/VKr/Cng4"><link rel="preload" href="./tennotracker-08ef07d60e4b30e5_bg.wasm" crossorigin="anonymous" integrity="sha384-khXjN0KNeDhqp1mY68Idaz6Lyspif6dm81LzTxzet2XEsegX7iepBaJK6P3DxrFY" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="./tennotracker-3265ede52519d57e.js" crossorigin="anonymous" integrity="sha384-88WGKwx9WPp2D17hfLhvkjiduRbhzuMvFpTLPgXnHHggIICtnXmLs54zfMwHtTlh"><link rel="preload" href="./tennotracker-4070da093861017d_bg.wasm" crossorigin="anonymous" integrity="sha384-xXIhZoZxyBMTUIExraLJIhYUk3cyivopupfuYQyvsHFyrRDSHgpnnJIE8QTFbVpt" as="fetch" type="application/wasm"></head>
 <body></body>
 </html>
