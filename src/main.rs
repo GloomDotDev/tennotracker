@@ -1,0 +1,1025 @@
+mod alerts;
+mod live;
+mod menu;
+mod reset;
+mod stats;
+mod tasks;
+
+use leptos::prelude::*;
+use reset::*;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+use wasm_bindgen::{JsCast, closure::Closure};
+use tasks::*;
+
+const STORAGE_KEY: &str = "tennotracker-v1";
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct State {
+    /// Task id -> reset period in which it was checked off.
+    done: BTreeMap<String, i64>,
+    hidden: BTreeSet<String>,
+    /// Sections hidden as a whole, as "Tab/Title".
+    hidden_sections: BTreeSet<String>,
+    /// Task id -> reset period it was skipped for. Skipped tasks count neither way.
+    skipped: BTreeMap<String, i64>,
+    /// (id, name, weekly)
+    custom: Vec<(String, String, bool)>,
+    /// UTC day number -> what was done that day.
+    history: BTreeMap<i64, stats::Day>,
+    /// Weekly reset number -> what was done that week.
+    weeks: BTreeMap<i64, stats::Day>,
+    /// Chosen highlight as (hue in degrees, chroma in thousandths). `None` is the default.
+    accent: Option<(u16, u16)>,
+    /// Colour turned on. Off, the default, is pure black and white; the chosen colour is kept for later.
+    tinted: bool,
+    /// Alerts already looked at, by the feed's id.
+    seen_alerts: BTreeSet<String>,
+    hidden_alerts: BTreeSet<String>,
+    done_alerts: BTreeSet<String>,
+    /// When "Check Now" was last pressed, saved so that reloading does not reset the wait.
+    pressed_check: i64,
+}
+
+/// How long a ticked task takes to fade before it moves to Completed.
+const FADE: Duration = Duration::from_secs(5);
+const COMPLETED: &str = "Completed";
+const ALERTS: &str = "Alerts";
+/// Baro's stock can only be checked while he is in a relay.
+const BARO_TASK: &str = "v-baro";
+/// The shortest time, in milliseconds, that "Check Now" shows it is working.
+const CHECK_SHOWS: i64 = 900;
+const REFRESH_ICON: &str = r#"<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M12.5 1.5v3h-3"/></svg>"#;
+
+/// Tooltip for the skip button: a skip lasts until that task's own reset.
+fn skip_label(r: Reset) -> &'static str {
+    match r {
+        Reset::Weekly => "Skip for this week",
+        Reset::Daily | Reset::Sortie => "Skip for today",
+        _ => "Skip until it resets",
+    }
+}
+
+/// Shown in settings and at the foot of the page; the number comes from Cargo.toml.
+const VERSION: &str = concat!("Version ", env!("CARGO_PKG_VERSION"));
+
+const SKIP_ICON: &str = r#"<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2 3.5 8 8 2 12.5zM8 3.5 14 8 8 12.5z"/></svg>"#;
+
+fn eye_icon() -> impl IntoView {
+    view! { <span class="icon-in" inner_html=r#"<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M1.5 8s2.4-4.2 6.5-4.2S14.5 8 14.5 8 12.1 12.2 8 12.2 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.8"/><path d="M2.5 13.5 13.5 2.5"/></svg>"#></span> }
+}
+
+fn cross_icon() -> impl IntoView {
+    view! { <span class="icon-in">"×"</span> }
+}
+
+/// Task id -> when it was ticked, for rows that are still fading.
+type Leaving = RwSignal<BTreeMap<String, i64>>;
+
+fn is_skipped(s: &State, i: &Item, now: i64) -> bool {
+    s.skipped.get(&i.id) == Some(&period(i.reset, now))
+}
+
+/// A section is hidden when asked for, or once every task in it is.
+fn section_off(s: &State, g: &View_) -> bool {
+    s.hidden_sections.contains(&key(g)) || (!g.items.is_empty() && g.items.iter().all(|i| s.hidden.contains(&i.id)))
+}
+
+/// Every task that is out of sight, on its own or with its section. None of these count.
+fn hidden_ids(s: &State) -> BTreeSet<String> {
+    let mut out = s.hidden.clone();
+    for g in groups(s).into_iter().filter(|g| s.hidden_sections.contains(&key(g))) {
+        out.extend(g.items.into_iter().map(|i| i.id));
+    }
+    out
+}
+
+/// Tasks left out of the streak, active days and daily completion: anything out of sight,
+/// and standing with the six pledge syndicates.
+fn uncounted(s: &State) -> BTreeSet<String> {
+    let mut out = hidden_ids(s);
+    // The seventh entry of that list, spending maxed standing, still counts.
+    out.extend(PLEDGE.iter().filter(|&&id| id != "st-spend").map(|id| id.to_string()));
+    out
+}
+
+fn toggle_section(s: &mut State, g: &View_) {
+    if section_off(s, g) {
+        s.hidden_sections.remove(&key(g));
+        // With every task hidden the section would stay away, so bring the tasks back too.
+        if section_off(s, g) {
+            for i in &g.items {
+                s.hidden.remove(&i.id);
+            }
+        }
+    } else {
+        s.hidden_sections.insert(key(g));
+    }
+}
+
+/// Skipped, unhidden tasks under the list they came from.
+fn skipped(s: &State, now: i64) -> Vec<View_> {
+    let hidden = hidden_ids(s);
+    let mut out = groups(s);
+    for g in &mut out {
+        g.items.retain(|i| !hidden.contains(&i.id) && is_skipped(s, i, now));
+    }
+    out.retain(|g| !g.items.is_empty());
+    out
+}
+
+/// Finished, unhidden tasks under the list they came from.
+fn completed(s: &State, leaving: &BTreeMap<String, i64>, now: i64) -> Vec<View_> {
+    let hidden = hidden_ids(s);
+    let mut out = groups(s);
+    for g in &mut out {
+        g.items.retain(|i| {
+            !hidden.contains(&i.id) && !leaving.contains_key(&i.id) && s.done.get(&i.id) == Some(&period(i.reset, now))
+        });
+    }
+    out.retain(|g| !g.items.is_empty());
+    out
+}
+
+#[derive(Clone, PartialEq)]
+struct Item {
+    id: String,
+    name: String,
+    custom: bool,
+    reset: Reset,
+}
+
+#[derive(Clone, PartialEq)]
+struct View_ {
+    tab: Tab,
+    title: &'static str,
+    reset: Reset,
+    items: Vec<Item>,
+}
+
+fn groups(s: &State) -> Vec<View_> {
+    let mut out: Vec<View_> = GROUPS
+        .iter()
+        .map(|g| View_ {
+            tab: g.tab,
+            title: g.title,
+            reset: g.reset,
+            items: g
+                .tasks
+                .iter()
+                .map(|&(id, name)| Item { id: id.into(), name: name.into(), custom: false, reset: reset_of(id, g.reset) })
+                .collect(),
+        })
+        .collect();
+    for (weekly, tab, reset) in [(false, Tab::Daily, Reset::Daily), (true, Tab::Weekly, Reset::Weekly)] {
+        let items: Vec<_> = s
+            .custom
+            .iter()
+            .filter(|c| c.2 == weekly)
+            .map(|c| Item { id: c.0.clone(), name: c.1.clone(), custom: true, reset })
+            .collect();
+        if !items.is_empty() {
+            out.push(View_ { tab, title: "My Tasks", reset, items });
+        }
+    }
+    out
+}
+
+fn now_ms() -> i64 {
+    js_sys::Date::now() as i64
+}
+
+fn storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok().flatten()
+}
+
+fn load() -> State {
+    storage()
+        .and_then(|s| s.get_item(STORAGE_KEY).ok().flatten())
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn key(g: &View_) -> String {
+    format!("{:?}/{}", g.tab, g.title)
+}
+
+/// (done, total) over the tasks of a group that are neither hidden nor skipped.
+fn tally(g: &View_, s: &State, now: i64) -> (usize, usize) {
+    let off = s.hidden_sections.contains(&key(g));
+    let shown = g.items.iter().filter(|i| !off && !s.hidden.contains(&i.id) && !is_skipped(s, i, now));
+    shown.fold((0, 0), |(d, t), i| (d + (s.done.get(&i.id) == Some(&period(i.reset, now))) as usize, t + 1))
+}
+
+/// The weeklies on the list in `week`, leaving out hidden and skipped ones, and which are ticked.
+fn week_record(s: &State, week: i64) -> stats::Day {
+    let hidden = hidden_ids(s);
+    let mut record = stats::Day::default();
+    for i in groups(s).into_iter().filter(|g| g.tab == Tab::Weekly).flat_map(|g| g.items) {
+        if hidden.contains(&i.id) || s.skipped.get(&i.id) == Some(&week) {
+            continue;
+        }
+        if s.done.get(&i.id) == Some(&week) {
+            record.done.insert(i.id.clone());
+        }
+        record.shown.insert(i.id);
+    }
+    record
+}
+
+/// When the current countdown for `r` ends: the live time if there is one, else the built-in clock.
+fn ends_at(r: Reset, n: i64) -> i64 {
+    let live = live::get();
+    let time = match r {
+        Reset::Sortie => live.sortie,
+        Reset::Weekly => live.weekly,
+        Reset::Baro => live.baro.map(|b| if n < b.arrives { b.arrives } else { b.leaves }),
+        _ => None,
+    };
+    time.filter(|&t| t > n)
+        .or_else(|| if r == Reset::Baro { baro_leaves(n) } else { None })
+        .unwrap_or_else(|| next_reset(r, n))
+}
+
+fn baro_here(n: i64) -> bool {
+    match live::get().baro {
+        Some(b) if n < b.leaves => n >= b.arrives,
+        _ => baro_leaves(n).is_some(),
+    }
+}
+
+fn timer(r: Reset, n: i64) -> String {
+    let left = countdown(ends_at(r, n) - n);
+    if r != Reset::Baro {
+        return format!("Resets in {left}");
+    }
+    let relay = live::get().baro.filter(|b| n < b.leaves).map(|b| b.relay);
+    match (baro_here(n), relay) {
+        (true, Some(relay)) => format!("At {relay}, leaves in {left}"),
+        (true, None) => format!("Baro is here for {left}"),
+        (false, Some(relay)) => format!("Arrives at {relay} in {left}"),
+        (false, None) => format!("Baro arrives in {left}"),
+    }
+}
+
+/// Twinkling stars behind the page. Fixed seed, so the sky is the same on every visit.
+fn sky() -> impl IntoView {
+    let mut seed: u32 = 0x7E22_0517;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed % 10_000) as f64 / 10_000.0
+    };
+    let stars = (0..170)
+        .map(|_| {
+            let (x, y) = (next() * 100.0, next() * 100.0);
+            // Mostly small stars, with a few bright ones.
+            let size = 1.0 + next().powi(3) * 2.0;
+            let time = 2.5 + next() * 4.5;
+            let delay = next() * time;
+            let low = 0.1 + next() * 0.3;
+            let style = format!("left:{x:.2}%;top:{y:.2}%;width:{size:.1}px;height:{size:.1}px;--low:{low:.2};animation-duration:{time:.1}s;animation-delay:-{delay:.1}s");
+            view! { <i style=style></i> }
+        })
+        .collect_view();
+    view! { <div class="sky" aria-hidden="true">{stars}</div> }
+}
+
+#[component]
+fn App() -> impl IntoView {
+    let state = RwSignal::new(load());
+    let now = RwSignal::new(now_ms());
+    let show_hidden = RwSignal::new(false);
+    let leaving: Leaving = RwSignal::new(BTreeMap::new());
+    let theme = RwSignal::new(menu::Theme::parse(
+        storage().and_then(|s| s.get_item(menu::THEME_KEY).ok().flatten()).as_deref(),
+    ));
+    let system = web_sys::window().and_then(|w| w.match_media("(prefers-color-scheme: dark)").ok().flatten());
+    let system_dark = RwSignal::new(system.as_ref().is_none_or(|q| q.matches()));
+    if let Some(query) = system {
+        // Follow the browser if it switches while the page is open.
+        let q = query.clone();
+        let changed = Closure::<dyn Fn()>::new(move || system_dark.set(q.matches()));
+        query.set_onchange(Some(changed.as_ref().unchecked_ref()));
+        changed.forget();
+    }
+    Effect::new(move |_| {
+        let choice = theme.get();
+        if let Some(s) = storage() {
+            let _ = s.set_item(menu::THEME_KEY, choice.name());
+        }
+        let shown = if choice.is_light(system_dark.get()) { "light" } else { "dark" };
+        if let Some(root) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element()) {
+            let _ = root.set_attribute("data-theme", shown);
+        }
+    });
+    Effect::new(move |_| {
+        let (accent, mono) = state.with(|s| (s.accent, !s.tinted));
+        if let Some(root) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element()) {
+            let _ = if mono { root.set_attribute("data-mono", "") } else { root.remove_attribute("data-mono") };
+            match accent {
+                Some((hue, chroma)) => {
+                    let style = format!("--hi-h:{hue};--hi-c:{}", chroma.min(200) as f64 / 1000.0);
+                    let _ = root.set_attribute("style", &style);
+                    let _ = root.set_attribute("data-accent", "");
+                }
+                None => {
+                    let _ = root.remove_attribute("style");
+                    let _ = root.remove_attribute("data-accent");
+                }
+            }
+        }
+    });
+    let selected = RwSignal::new(String::from("Daily/General"));
+    let _ = set_interval(move || now.set(now_ms()), Duration::from_secs(1));
+    live::refresh();
+    let _ = set_interval(live::refresh, Duration::from_secs(300));
+    Effect::new(move |_| {
+        if let (Some(s), Ok(raw)) = (storage(), state.with(serde_json::to_string)) {
+            let _ = s.set_item(STORAGE_KEY, &raw);
+        }
+    });
+
+    // A tick or skip from Baro's last visit is dropped once he has gone, so the task stays on show.
+    Effect::new(move |_| {
+        if !baro_here(now.get())
+            && state.with_untracked(|s| s.done.contains_key(BARO_TASK) || s.skipped.contains_key(BARO_TASK))
+        {
+            state.update(|s| {
+                s.done.remove(BARO_TASK);
+                s.skipped.remove(BARO_TASK);
+            });
+        }
+    });
+
+    // Record which dailies are on today's list, for the average.
+    let today = Memo::new(move |_| now.get().div_euclid(MS_DAY));
+    Effect::new(move |_| {
+        let day = today.get();
+        let shown: BTreeSet<String> = state.with(|s| {
+            let hidden = hidden_ids(s);
+            groups(s)
+                .iter()
+                .filter(|g| g.tab == Tab::Daily)
+                .flat_map(|g| &g.items)
+                .filter(|i| !hidden.contains(&i.id) && !is_skipped(s, i, now_ms()))
+                .map(|i| i.id.clone())
+                .collect()
+        });
+        if state.with_untracked(|s| s.history.get(&day).map(|d| &d.shown) != Some(&shown)) {
+            state.update(|s| s.history.entry(day).or_default().shown = shown);
+        }
+    });
+
+    // The same for weeklies, by week. A tick lasts until the reset, so both halves are read from the state.
+    let this_week = Memo::new(move |_| period(Reset::Weekly, now.get()));
+    Effect::new(move |_| {
+        let week = this_week.get();
+        let record = state.with(|s| week_record(s, week));
+        if state.with_untracked(|s| s.weeks.get(&week) != Some(&record)) {
+            state.update(|s| {
+                s.weeks.insert(week, record);
+            });
+        }
+    });
+
+    // Memos, so that ticking a box does not rebuild the list and lose keyboard focus.
+    // The sections on show: hidden ones only come back with "Show Hidden".
+    let listed = Memo::new(move |_| {
+        state.with(|s| groups(s).into_iter().filter(|g| show_hidden.get() || !section_off(s, g)).collect::<Vec<_>>())
+    });
+    let current = Memo::new(move |_| {
+        listed.with(|v| v.iter().find(|g| key(g) == selected.get()).or_else(|| v.first()).cloned())
+    });
+
+    let finished = Memo::new(move |_| state.with(|s| leaving.with(|l| completed(s, l, now.get()))));
+    let passed = Memo::new(move |_| state.with(|s| skipped(s, now.get())));
+
+    let name = RwSignal::new(String::new());
+    let weekly = RwSignal::new(false);
+    let add = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        let n = name.get_untracked().trim().to_string();
+        if n.is_empty() {
+            return;
+        }
+        let w = weekly.get_untracked();
+        state.update(|s| {
+            s.custom.push((format!("custom-{}", now_ms()), n, w));
+            // A new task should be seen, even if its section had been hidden.
+            s.hidden_sections.remove(if w { "Weekly/My Tasks" } else { "Daily/My Tasks" });
+        });
+        selected.set(if w { "Weekly/My Tasks" } else { "Daily/My Tasks" }.into());
+        name.set(String::new());
+    };
+
+    let nav = move || {
+        [(Tab::Daily, "Daily"), (Tab::Weekly, "Weekly"), (Tab::Other, "Other")]
+            .into_iter()
+            .map(|(tab, heading)| {
+                let links: Vec<_> = listed.get().into_iter().filter(|g| g.tab == tab).collect();
+                (!links.is_empty()).then(|| {
+                    let links = links.into_iter().map(|g| nav_link(g, state, now, selected, current)).collect_view();
+                    view! { <div class="navgroup"><h2>{heading}</h2>{links}</div> }
+                })
+            })
+            .collect_view()
+    };
+    // What the feed holds right now, without the ones that have run out.
+    let alerts = Memo::new(move |_| {
+        let t = now.get();
+        live::get().alerts.map(|v| v.into_iter().filter(|a| a.ends > t).collect::<Vec<_>>())
+    });
+    // Ticked alerts, for as long as the feed still lists them.
+    let ticked = Memo::new(move |_| {
+        alerts.with(|v| state.with(|s| leaving.with(|l| {
+            v.iter().flatten()
+                .filter(|a| s.done_alerts.contains(&a.id) && !s.hidden_alerts.contains(&a.id) && !l.contains_key(&alert_key(&a.id)))
+                .cloned()
+                .collect::<Vec<_>>()
+        })))
+    });
+    let total = move || finished.with(|v| v.iter().map(|g| g.items.len()).sum::<usize>()) + ticked.with(Vec::len);
+    let unseen = Memo::new(move |_| {
+        alerts.with(|v| state.with(|s| v.iter().flatten().filter(|a| !s.seen_alerts.contains(&a.id) && !s.hidden_alerts.contains(&a.id) && !s.done_alerts.contains(&a.id)).count()))
+    });
+    // Looking at the page is what marks alerts as seen; ids that have gone are dropped.
+    Effect::new(move |_| {
+        if selected.get() != ALERTS {
+            return;
+        }
+        if let Some(ids) = alerts.get().map(|v| v.into_iter().map(|a| a.id).collect::<BTreeSet<_>>()) {
+            if state.with_untracked(|s| s.seen_alerts != ids) {
+                state.update(|s| s.seen_alerts = ids);
+            }
+        }
+    });
+    let board = move || {
+        if selected.get() == ALERTS {
+            return alerts_page(alerts, state, now, show_hidden, leaving).into_any();
+        }
+        if selected.get() != COMPLETED {
+            return match current.get() {
+                Some(g) => group(g, state, now, show_hidden, leaving).into_any(),
+                None => view! { <p class="empty">"Every section is hidden. Tick Show Hidden to bring one back."</p> }.into_any(),
+            };
+        }
+        let sections = finished
+            .get()
+            .into_iter()
+            .map(|g| {
+                let daily = g.tab == Tab::Daily;
+                let rows = g.items.into_iter()
+                    .map(|i| row(i, g.reset, daily, true, state, now, show_hidden, leaving))
+                    .collect_view();
+                view! { <h3>{format!("{:?}: {}", g.tab, g.title)}</h3><ul>{rows}</ul> }
+            })
+            .collect_view();
+        let passed_sections = passed
+            .get()
+            .into_iter()
+            .map(|g| {
+                let daily = g.tab == Tab::Daily;
+                let rows = g.items.into_iter()
+                    .map(|i| row(i, g.reset, daily, true, state, now, show_hidden, leaving))
+                    .collect_view();
+                view! { <h3>{format!("Skipped, {:?}: {}", g.tab, g.title)}</h3><ul>{rows}</ul> }
+            })
+            .collect_view();
+        let alert_section = move || {
+            let done = ticked.get();
+            (!done.is_empty()).then(|| {
+                let current: Vec<String> = alerts.with_untracked(|v| v.iter().flatten().map(|a| a.id.clone()).collect());
+                let cards = done.into_iter()
+                    .map(|a| alert_card(a, true, current.clone(), state, now, show_hidden, leaving))
+                    .collect_view();
+                view! { <h3>{ALERTS}</h3><ul>{cards}</ul> }
+            })
+        };
+        view! {
+            <header class="boardhead">
+                <div class="titleline"><h2>{COMPLETED}</h2></div>
+                <p><span>{move || if total() == 0 { "Nothing completed yet." } else { "Untick something to put it back." }}</span></p>
+            </header>
+            {sections}
+            {alert_section}
+            {passed_sections}
+        }
+        .into_any()
+    };
+
+    view! {
+        {sky()}
+        <main>
+            <div class="layout">
+                <nav aria-label="Task lists">
+                    <h1><span class="logo" inner_html=include_str!("../assets/logo.svg")></span>"Tenno Tracker"</h1>
+                    {nav}
+                    <div class="navgroup">
+                        <button class:active=move || selected.get() == ALERTS class:news=move || { unseen.get() > 0 }
+                            on:click=move |_| selected.set(ALERTS.into())>
+                            <span class="title">{ALERTS}</span>
+                            <span class="left">{move || match (unseen.get(), alerts.with(|v| state.with(|s| v.as_ref().map(|v| v.iter().filter(|a| !s.hidden_alerts.contains(&a.id) && !s.done_alerts.contains(&a.id)).count())))) {
+                                (0, Some(n)) => n.to_string(),
+                                (0, None) => "–".to_string(),
+                                (n, _) => format!("{n} new"),
+                            }}</span>
+                        </button>
+                        <button class:active=move || selected.get() == COMPLETED on:click=move |_| selected.set(COMPLETED.into())>
+                            <span class="title">{COMPLETED}</span>
+                            <span class="left">{total}</span>
+                        </button>
+                    </div>
+                </nav>
+                <div class="content">
+                    <div class="bar">
+                        <menu::Summary state now />
+                        <menu::Controls state theme />
+                    </div>
+                    <div class="board">
+                    {board}
+                    </div>
+                    <div class="tools">
+                        <label><input type="checkbox"
+                            on:change:target=move |ev| show_hidden.set(ev.target().checked()) />" Show Hidden"</label>
+                    </div>
+                    <form class="add" on:submit=add>
+                        <input type="text" aria-label="New task" placeholder="Add your own task" prop:value=name
+                            on:input:target=move |ev| name.set(ev.target().value()) />
+                        {how_often(weekly)}
+                        <button type="submit">"Add Task"</button>
+                    </form>
+                </div>
+            </div>
+            <footer class="version">{VERSION}</footer>
+        </main>
+    }
+}
+
+/// Daily or Weekly for a new task: a button that opens a small glass menu.
+fn how_often(weekly: RwSignal<bool>) -> impl IntoView {
+    let open = RwSignal::new(false);
+    let name = |w: bool| if w { "Weekly" } else { "Daily" };
+    view! {
+        <div class="picker" on:keydown=move |ev| if ev.key() == "Escape" { open.set(false) }>
+            <button type="button" class="pick" aria-label=move || format!("How often: {}", name(weekly.get()))
+                aria-expanded=move || open.get().to_string()
+                on:click=move |_| open.update(|o| *o = !*o)>
+                {move || name(weekly.get())}
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6.5 5 3.5l3 3"/></svg>
+            </button>
+            <Show when=move || open.get()>
+                // Catches a click anywhere else and closes the menu.
+                <div class="catch" on:click=move |_| open.set(false)></div>
+                <div class="choices" role="group" aria-label="How often">
+                    {[false, true].map(|w| view! {
+                        <button type="button" aria-pressed=move || (weekly.get() == w).to_string()
+                            on:click=move |_| { weekly.set(w); open.set(false); }>{name(w)}</button>
+                    })}
+                </div>
+            </Show>
+        </div>
+    }
+}
+
+/// The live alerts, with a button to ask again.
+fn alerts_page(
+    alerts: Memo<Option<Vec<alerts::Alert>>>,
+    state: RwSignal<State>,
+    now: RwSignal<i64>,
+    show_hidden: RwSignal<bool>,
+    leaving: Leaving,
+) -> impl IntoView {
+    let busy = RwSignal::new(false);
+    let wait = move || state.with(|s| alerts::wait_left(s.pressed_check, now.get()));
+    let check = move |_| {
+        let began = now_ms();
+        if busy.get_untracked() || state.with_untracked(|s| alerts::wait_left(s.pressed_check, began)) > 0 {
+            return;
+        }
+        busy.set(true);
+        state.update(|s| s.pressed_check = began);
+        wasm_bindgen_futures::spawn_local(async move {
+            live::check_alerts().await;
+            // Redraw at once, and let the animation be seen even when the answer is instant.
+            now.try_set(now_ms());
+            let rest = (CHECK_SHOWS - (now_ms() - began)).max(0);
+            set_timeout(move || { busy.try_set(false); }, Duration::from_millis(rest as u64));
+        });
+    };
+    let status = move || {
+        let t = now.get();
+        let live = live::get();
+        let ago = live.checked.map(|c| match (t - c).max(0) / 60_000 {
+            0 => "just now".to_string(),
+            1 => "1 minute ago".to_string(),
+            n => format!("{n} minutes ago"),
+        });
+        match (busy.get(), live.failed, ago) {
+            (true, _, _) => "Checking…".to_string(),
+            (_, true, Some(ago)) => format!("Couldn't reach the alert service. Showing what it said {ago}."),
+            (_, true, None) => "Couldn't reach the alert service. Try again in a moment.".to_string(),
+            (_, false, Some(ago)) => format!("Checked {ago}"),
+            (_, false, None) => "Checking…".to_string(),
+        }
+    };
+    let list = move || {
+        alerts.get().map(|v| {
+            if v.is_empty() {
+                return view! { <p class="empty">"No alerts are running right now."</p> }.into_any();
+            }
+            let ids: Vec<String> = v.iter().map(|a| a.id.clone()).collect();
+            let current = ids.clone();
+            let (ids2, ids3) = (ids.clone(), ids.clone());
+            let all_hidden = move || !show_hidden.get() && state.with(|s| ids.iter().all(|id| s.hidden_alerts.contains(id)));
+            // Nothing on show, and at least one of them because it was ticked.
+            let all_done = move || state.with(|s| leaving.with(|l| {
+                let ticked = |id: &String| s.done_alerts.contains(id) && !l.contains_key(&alert_key(id));
+                ids2.iter().any(ticked) && ids3.iter().all(|id| ticked(id) || (!show_hidden.get() && s.hidden_alerts.contains(id)))
+            }));
+            let cards = v.into_iter()
+                .map(|a| alert_card(a, false, current.clone(), state, now, show_hidden, leaving))
+                .collect_view();
+            view! {
+                <ul>{cards}</ul>
+                {move || if all_done() {
+                    Some(view! { <p class="empty">"Nothing left here. Ticked alerts are under Completed."</p> })
+                } else {
+                    all_hidden().then(|| view! { <p class="empty">"Every alert is hidden. Tick Show Hidden to see them."</p> })
+                }}
+            }.into_any()
+        })
+    };
+    view! {
+        <header class="boardhead">
+            <div class="titleline"><h2>{ALERTS}</h2></div>
+            <p>
+                <span role="status">{status}</span>
+                <button type="button" class="act check" class:busy=move || busy.get() disabled=move || { busy.get() || wait() > 0 } on:click=check>
+                    <span class="spin" inner_html=REFRESH_ICON></span>
+                    {move || match (busy.get(), wait()) {
+                        (true, _) => "Checking…".to_string(),
+                        (false, 0) => "Check Now".to_string(),
+                        (false, n) => format!("Wait {n}s"),
+                    }}
+                </button>
+            </p>
+        </header>
+        <div class="feed" class:busy=move || busy.get()>{list}</div>
+    }
+}
+
+fn alert_key(id: &str) -> String {
+    format!("alert:{id}")
+}
+
+/// One alert, with a box to tick it off and a button to hide it, like a task.
+fn alert_card(
+    a: alerts::Alert,
+    in_completed: bool,
+    current: Vec<String>,
+    state: RwSignal<State>,
+    now: RwSignal<i64>,
+    show_hidden: RwSignal<bool>,
+    leaving: Leaving,
+) -> impl IntoView {
+    let ends = a.ends;
+    let (id, id2, id3) = (a.id.clone(), a.id.clone(), a.id.clone());
+    let fading = alert_key(&a.id);
+    let (fading2, fading3) = (fading.clone(), fading.clone());
+    let hidden = Memo::new(move |_| state.with(|s| s.hidden_alerts.contains(&id)));
+    let done = Memo::new(move |_| state.with(|s| s.done_alerts.contains(&id2)));
+    let label = format!("alert: {} {}", a.title, a.reward);
+    let current2 = current.clone();
+    let tick = move |_| {
+        let n = now_ms();
+        let key = fading3.clone();
+        state.update(|s| {
+            if !s.done_alerts.remove(&id3) {
+                // Alerts that have ended are forgotten, so the saved list stays short.
+                s.done_alerts.retain(|d| current.contains(d));
+                s.done_alerts.insert(id3.clone());
+            }
+        });
+        if state.with_untracked(|s| s.done_alerts.contains(&id3)) {
+            leaving.update(|l| { l.insert(key.clone(), n); });
+            set_timeout(move || leaving.update(|l| if l.get(&key) == Some(&n) { l.remove(&key); }), FADE);
+        } else {
+            leaving.update(|l| { l.remove(&key); });
+        }
+    };
+    let id4 = a.id;
+    let toggle = move |_| state.update(|s| {
+        if !s.hidden_alerts.remove(&id4) {
+            s.hidden_alerts.retain(|h| current2.contains(h));
+            s.hidden_alerts.insert(id4.clone());
+        }
+    });
+    view! {
+        <li class="alert" class:gift=a.gift class:done=move || done.get() class:faded=move || hidden.get()
+            class:leaving=move || !in_completed && leaving.with(|l| l.contains_key(&fading))
+            style:display=move || {
+                let gone = !in_completed && done.get() && !leaving.with(|l| l.contains_key(&fading2));
+                if gone || (hidden.get() && !show_hidden.get()) { "none" } else { "" }
+            }>
+            <label>
+                <input type="checkbox" prop:checked=move || done.get() on:change=tick />
+                <span class="text">
+                    <span class="name">{a.title}</span>
+                    <span class="reward">{a.reward}</span>
+                    <span class="until">{a.details}</span>
+                    <span class="until">{move || format!("Ends in {}", countdown(ends - now.get()))}</span>
+                </span>
+            </label>
+            <div class="ticks">
+                <button type="button" class="tick" on:click=toggle
+                    aria-label=move || format!("{} {label}", if hidden.get() { "Unhide" } else { "Hide" })
+                    title=move || if hidden.get() { "Unhide" } else { "Hide alert" }>{eye_icon()}</button>
+            </div>
+        </li>
+    }
+}
+
+fn nav_link(
+    g: View_,
+    state: RwSignal<State>,
+    now: RwSignal<i64>,
+    selected: RwSignal<String>,
+    current: Memo<Option<View_>>,
+) -> impl IntoView {
+    let k = key(&g);
+    let (k2, title, r) = (k.clone(), g.title, g.reset);
+    let off = g.clone();
+    let counts = Memo::new(move |_| state.with(|s| tally(&g, s, now.get())));
+    view! {
+        <button
+            class:active=move || ![COMPLETED, ALERTS].contains(&selected.get().as_str()) && current.with(|c| c.as_ref().is_some_and(|c| key(c) == k2))
+            class:complete=move || { let (d, t) = counts.get(); t > 0 && d == t }
+            class:faded=move || state.with(|s| section_off(s, &off))
+            style:--p=move || { let (d, t) = counts.get(); format!("{}%", d * 100 / t.max(1)) }
+            on:click=move |_| selected.set(k.clone())
+        >
+            <span class="title">{title}<small>{move || if title == ROTATING { "Every 4 days".to_string() } else { timer(r, now.get()) }}</small></span>
+            <span class="left">{move || {
+                let (d, t) = counts.get();
+                if t > 0 && d == t { "✓".to_string() } else { format!("{} left", t - d) }
+            }}</span>
+        </button>
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn row(
+    item: Item,
+    r: Reset,
+    daily: bool,
+    in_completed: bool,
+    state: RwSignal<State>,
+    now: RwSignal<i64>,
+    show_hidden: RwSignal<bool>,
+    leaving: Leaving,
+) -> impl IntoView {
+            let Item { id, name, custom, reset: own } = item;
+            // A smaller step under the task before it. The Steel Path Descendia takes the
+            // normal one's place once that is no longer on show.
+            let is_tau = id == "tau-incursions";
+            let is_step = id == "descendia-sp";
+            let sub = move || {
+                is_tau || (is_step && !in_completed && state.with(|s| {
+                    let first = "descendia";
+                    let week = period(r, now.get());
+                    let ticked = s.done.get(first) == Some(&week) && !leaving.with(|l| l.contains_key(first));
+                    let away = s.skipped.get(first) == Some(&week) || (s.hidden.contains(first) && !show_hidden.get());
+                    !ticked && !away
+                }))
+            };
+            let is_baro = id == BARO_TASK;
+            let locked = move || is_baro && !baro_here(now.get());
+            let f2 = id.clone();
+            let g = id.clone();
+            let skip_item = Item { id: id.clone(), name: String::new(), custom, reset: own };
+            let (hide_name, skip_name) = (name.clone(), name.clone());
+            let passed = move || state.with(|s| is_skipped(s, &skip_item, now.get()));
+            let (passed_row, passed_label, passed_title) = (passed.clone(), passed.clone(), passed.clone());
+            let (a, b, c, d, e, f) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone(), id);
+            let done = move || state.with(|s| s.done.get(&a) == Some(&period(own, now.get())));
+            let hidden = move || state.with(|s| s.hidden.contains(&b));
+            let hidden_btn = hidden.clone();
+            let hidden_class = hidden.clone();
+            let hidden_class2 = hidden.clone();
+            let done_btn = done.clone();
+            let toggle = move |_| {
+                let n = now_ms();
+                let p = period(own, n);
+                if state.with_untracked(|s| s.done.get(&c) != Some(&p)) {
+                    leaving.update(|l| { l.insert(c.clone(), n); });
+                }
+                state.update(|s| {
+                    s.skipped.remove(&c);
+                    if daily {
+                        let day = s.history.entry(n.div_euclid(MS_DAY)).or_default();
+                        if s.done.get(&c) == Some(&p) {
+                            day.done.remove(&c);
+                        } else {
+                            day.done.insert(c.clone());
+                        }
+                    }
+                    if s.done.get(&c) == Some(&p) {
+                        s.done.remove(&c);
+                    } else {
+                        s.done.insert(c.clone(), p);
+                    }
+                });
+                if state.with_untracked(|s| s.done.get(&c) == Some(&p)) {
+                    let id = c.clone();
+                    leaving.update(|l| { l.insert(id.clone(), n); });
+                    set_timeout(move || leaving.update(|l| if l.get(&id) == Some(&n) { l.remove(&id); }), FADE);
+                } else {
+                    leaving.update(|l| { l.remove(&c); });
+                }
+            };
+            let hide = move |_| {
+                state.update(|s| {
+                    if custom {
+                        s.custom.retain(|t| t.0 != d);
+                        s.done.remove(&d);
+                    } else if !s.hidden.remove(&e) {
+                        s.hidden.insert(e.clone());
+                    }
+                });
+            };
+            let skip = move |_| {
+                let p = period(own, now_ms());
+                state.update(|s| {
+                    if s.skipped.get(&g) == Some(&p) {
+                        s.skipped.remove(&g);
+                    } else {
+                        s.skipped.insert(g.clone(), p);
+                    }
+                });
+            };
+            view! {
+                <li class:done=done.clone() class:faded=hidden_class class:sub=sub class:locked=locked
+                    title=move || locked().then_some("Available when Baro Ki'Teer is in a relay")
+                    class:leaving=move || !in_completed && leaving.with(|l| l.contains_key(&f))
+                    style:display={
+                    let done = done.clone();
+                    let id_ = f2.clone();
+                    move || {
+                        let gone = done() && !leaving.with(|l| l.contains_key(&id_));
+                        if !in_completed && (gone || passed_row() || (hidden() && !show_hidden.get())) { "none" } else { "" }
+                    }
+                }>
+                    <label>
+                        <input type="checkbox" prop:checked=done.clone() disabled=locked on:change=toggle />
+                        <span class="text">
+                            <span class="name">{name}</span>
+                            {(own != r).then(|| view! { <span class="until">{move || timer(own, now.get()).replacen("Resets in ", "", 1)}</span> })}
+                        </span>
+                    </label>
+                    <div class="ticks">
+                        <button class="tick" on:click=hide disabled=locked
+                            aria-label={move || format!("{} {hide_name}", if custom { "Remove" } else if hidden_btn() { "Unhide" } else { "Hide" })}
+                            title=move || if custom { "Remove" } else if hidden_class2() { "Unhide" } else { "Hide task" }>
+                            {if custom { cross_icon().into_any() } else { eye_icon().into_any() }}
+                        </button>
+                        {move || (!done_btn()).then(|| {
+                            let (label, title, skip_name, skip) = (passed_label.clone(), passed_title.clone(), skip_name.clone(), skip.clone());
+                            view! {
+                                <button class="tick" on:click=skip disabled=locked
+                                    aria-label=move || if label() { format!("Stop skipping {skip_name}") } else { format!("{}: {skip_name}", skip_label(own)) }
+                                    title=move || if title() { "Stop skipping" } else { skip_label(own) }
+                                    inner_html=SKIP_ICON></button>
+                            }
+                        })}
+                    </div>
+                </li>
+            }
+}
+
+fn group(
+    g: View_,
+    state: RwSignal<State>,
+    now: RwSignal<i64>,
+    show_hidden: RwSignal<bool>,
+    leaving: Leaving,
+) -> impl IntoView {
+    let daily = g.tab == Tab::Daily;
+    let r = g.reset;
+    let summary = g.clone();
+    let rest = g.clone();
+    let (away, away2, toggled) = (g.clone(), g.clone(), g.clone());
+    let off = move || state.with(|s| section_off(s, &away));
+    let all_done = move || {
+        let (d, t) = state.with(|s| tally(&rest, s, now.get()));
+        d == t && !state.with(|s| s.hidden_sections.contains(&key(&rest))) && !rest.items.iter().any(|i| leaving.with(|l| l.contains_key(&i.id)))
+    };
+    // Daily Standing is shown in two parts, each under its own small heading.
+    let parts: Vec<(Option<&str>, Vec<Item>)> = if g.title == "Daily Standing" {
+        let (pledge, other) = g.items.into_iter().partition(|i| PLEDGE.contains(&i.id.as_str()));
+        vec![(Some("Pledge Syndicates"), pledge), (Some("Other Standing"), other)]
+    } else {
+        vec![(None, g.items)]
+    };
+    let lists = parts
+        .into_iter()
+        .map(|(heading, items)| {
+            let ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
+            // The heading goes away once no row under it is showing.
+            let empty = move || state.with(|s| ids.iter().all(|id| {
+                let done = s.done.get(id) == Some(&period(r, now.get())) && !leaving.with(|l| l.contains_key(id));
+                done || s.skipped.get(id) == Some(&period(r, now.get())) || (s.hidden.contains(id) && !show_hidden.get())
+            }));
+            let heading = heading.map(|h| view! { <h3 style:display=move || if empty() { "none" } else { "" }>{h}</h3> });
+            let rows = items.into_iter().map(|i| row(i, r, daily, false, state, now, show_hidden, leaving)).collect_view();
+            view! { {heading}<ul>{rows}</ul> }
+        })
+        .collect_view();
+    view! {
+        <header class="boardhead">
+            <div class="titleline">
+                <h2>{g.title}</h2>
+                <span>{move || if g.title == ROTATING { "Every 4 days".to_string() } else { timer(r, now.get()) }}</span>
+            </div>
+            <p>
+                <span>{move || {
+                    let (d, t) = state.with(|s| tally(&summary, s, now.get()));
+                    if state.with(|s| section_off(s, &away2)) { "Hidden section".to_string() } else { format!("{d} of {t} done") }
+                }}</span>
+                <button type="button" class="act" on:click=move |_| state.update(|s| toggle_section(s, &toggled))>
+                    {move || if off() { "Unhide Section" } else { "Hide Section" }}
+                </button>
+            </p>
+        </header>
+        {lists}
+        {move || all_done().then(|| view! { <p class="empty">"Nothing left here. Finished and skipped tasks are under Completed."</p> })}
+    }
+}
+
+#[cfg(test)]
+mod section_tests {
+    use super::*;
+
+    #[test]
+    fn the_week_record_leaves_out_hidden_tasks() {
+        let mut s = State::default();
+        s.done.insert("maroo".into(), 5);
+        s.done.insert("clan".into(), 5);
+        s.hidden.insert("clan".into());
+        let r = week_record(&s, 5);
+        assert!(r.done.contains("maroo") && r.shown.contains("maroo"));
+        assert!(!r.done.contains("clan") && !r.shown.contains("clan"));
+        // Ticks from an earlier week do not carry into the next.
+        assert!(week_record(&s, 6).done.is_empty());
+    }
+
+    #[test]
+    fn pledge_standing_and_hidden_tasks_stay_out_of_the_figures() {
+        let mut s = State::default();
+        s.hidden.insert("login".into());
+        let ids = |v: &[&str]| v.iter().map(|i| i.to_string()).collect::<BTreeSet<_>>();
+        let pledges = ["st-meridian", "st-hexis", "st-suda", "st-perrin", "st-veil", "st-loka"];
+        assert!(pledges.iter().all(|&id| uncounted(&s).contains(id)));
+        assert!(!uncounted(&s).contains("st-spend"));
+
+        // A day with only pledge and hidden ticks is not an active day.
+        let mut ticked = ids(&pledges);
+        ticked.insert("login".into());
+        let mut shown = ticked.clone();
+        shown.insert("sortie".into());
+        let history = BTreeMap::from([(9, stats::Day { done: ticked, shown: shown.clone() })]);
+        let got = stats::summary(&history, &uncounted(&s), 10);
+        assert_eq!((got.streak, got.active, got.average), (0, 0, Some(0)));
+
+        // Ticking the one task that counts gives a full day.
+        let history = BTreeMap::from([(9, stats::Day { done: ids(&["sortie"]), shown })]);
+        let got = stats::summary(&history, &uncounted(&s), 10);
+        assert_eq!((got.streak, got.active, got.average), (1, 1, Some(100)));
+    }
+
+    #[test]
+    fn a_section_hides_by_choice_or_when_emptied() {
+        let mut s = State::default();
+        let g = groups(&s).remove(0);
+        assert!(!section_off(&s, &g));
+
+        toggle_section(&mut s, &g);
+        assert!(section_off(&s, &g));
+        assert!(g.items.iter().all(|i| hidden_ids(&s).contains(&i.id)));
+        assert_eq!(tally(&g, &s, 0), (0, 0));
+        toggle_section(&mut s, &g);
+        assert!(!section_off(&s, &g) && hidden_ids(&s).is_empty());
+
+        s.hidden.extend(g.items.iter().map(|i| i.id.clone()));
+        assert!(section_off(&s, &g));
+        toggle_section(&mut s, &g);
+        assert!(!section_off(&s, &g) && s.hidden.is_empty());
+    }
+}
+
+fn main() {
+    leptos::mount::mount_to_body(App);
+}

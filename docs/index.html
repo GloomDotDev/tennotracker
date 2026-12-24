@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en" data-mono>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tenno Tracker</title>
+  <link rel="stylesheet" href="./style-404ae2eee9b11f96.css" integrity="sha384-/LCRMZ8D34F3uDDwo/sPN7z/2Hrdpd6eXupvYNJkAV1Ujh8Dq27mYOM+DV5WB+7x"/>
+  
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  
+  
+<script type="module">
+import init, * as bindings from './tennotracker-ebbd071989cb574a.js';
+
+window.wasmBindings = bindings;
+
+let wasm;
+try {
+
+    wasm = await init({ module_or_path: './tennotracker-3edac9fc4114b97f_bg.wasm' });
+} catch (error) {
+    dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
+    throw error;
+}
+
+
+dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
+
+</script>
+<link rel="modulepreload" href="./tennotracker-ebbd071989cb574a.js" crossorigin="anonymous" integrity="sha384-7Vo4SkQiYsOgcdeb8AsYDmc+NHDPZHY+Gdr9aH7tzzA2hssX2tGC3VveakqfVgIy"><link rel="preload" href="./tennotracker-3edac9fc4114b97f_bg.wasm" crossorigin="anonymous" integrity="sha384-xV5ERELAL15+O1qJZfG4JR2nC373s0LKwUmyJKLaNDYabXvfXAeIM/R83WMHLVgE" as="fetch" type="application/wasm"></head>
+<body></body>
+</html>

@@ -1,0 +1,304 @@
+//! Top-right controls (theme, settings) and the consistency summary.
+
+use crate::reset::*;
+use crate::{State, groups, stats, storage, tally};
+use leptos::prelude::*;
+use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::JsFuture;
+
+pub const THEME_KEY: &str = "tennotracker-appearance";
+
+/// The user's choice. `Auto` follows the browser's colour scheme.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub enum Theme {
+    Light,
+    #[default]
+    Auto,
+    Dark,
+}
+
+impl Theme {
+    pub fn name(self) -> &'static str {
+        match self {
+            Theme::Light => "light",
+            Theme::Auto => "auto",
+            Theme::Dark => "dark",
+        }
+    }
+
+    /// Anything missing or unknown means `Auto`.
+    pub fn parse(s: Option<&str>) -> Theme {
+        match s {
+            Some("light") => Theme::Light,
+            Some("dark") => Theme::Dark,
+            _ => Theme::Auto,
+        }
+    }
+
+    pub fn is_light(self, system_dark: bool) -> bool {
+        match self {
+            Theme::Light => true,
+            Theme::Auto => !system_dark,
+            Theme::Dark => false,
+        }
+    }
+}
+
+struct Backup {
+    state: State,
+    theme: Theme,
+}
+
+// Not `#[serde(flatten)]`: that cannot read back the history's numeric keys.
+fn write_backup(state: &State, theme: Theme) -> String {
+    let mut value = serde_json::to_value(state).unwrap_or_default();
+    value["theme"] = theme.name().into();
+    value.to_string()
+}
+
+fn parse_backup(text: &str) -> Option<Backup> {
+    // Every field has a default, so insist on the ones any export contains.
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    value.get("done")?;
+    value.get("hidden")?;
+    let theme = Theme::parse(value.get("theme").and_then(|t| t.as_str()));
+    Some(Backup { state: serde_json::from_value(value).ok()?, theme })
+}
+
+#[component]
+pub fn Summary(state: RwSignal<State>, now: RwSignal<i64>) -> impl IntoView {
+    let figures = move || {
+        let n = now.get();
+        state.with(|s| {
+            let sum = stats::summary(&s.history, &crate::uncounted(s), n.div_euclid(MS_DAY));
+            let (done, total) = groups(s)
+                .iter()
+                .filter(|g| g.tab == crate::Tab::Weekly)
+                .map(|g| tally(g, s, n))
+                .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+            // Today's share, worked out the same way as each day in the average.
+            let today = s.history.get(&n.div_euclid(MS_DAY)).and_then(|d| d.rate(&crate::uncounted(s)));
+            let week = crate::period(crate::Reset::Weekly, n);
+            let weekly = stats::average(&s.weeks, &crate::hidden_ids(s), week, 8);
+            [
+                ("Current Streak", format!("{} {}", sum.streak, if sum.streak == 1 { "day" } else { "days" })),
+                ("Active Days", format!("{} of last 7", sum.active)),
+                ("Dailies Today", format!("{}%", (today.unwrap_or(0.0) * 100.0).round())),
+                ("Daily Average", sum.average.map_or("No data yet".into(), |a| format!("{a}%"))),
+                ("Weeklies This Week", format!("{}%", done * 100 / total.max(1))),
+                ("Weekly Average", weekly.map_or("No data yet".into(), |a| format!("{a}%"))),
+            ]
+        })
+    };
+    view! {
+        <dl class="summary" aria-label="Your consistency">
+            {move || figures().into_iter().map(|(k, v)| view! { <div><dt>{k}</dt><dd>{v}</dd></div> }).collect_view()}
+        </dl>
+    }
+}
+
+/// How long the open theme control waits after the pointer leaves it.
+const LINGER: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Width of the colour wheel in pixels; matches `.wheel` in the stylesheet.
+const WHEEL: f64 = 150.0;
+
+/// Angle picks the hue, distance from the middle picks how strong it is.
+fn wheel_color(x: f64, y: f64) -> (u16, u16) {
+    let (dx, dy) = (x - WHEEL / 2.0, y - WHEEL / 2.0);
+    let hue = (dx.atan2(-dy).to_degrees() + 360.0).round() as u16 % 360;
+    let chroma = ((dx.hypot(dy) / (WHEEL / 2.0)).min(1.0) * 170.0).round() as u16;
+    (hue, chroma)
+}
+
+fn pick(state: RwSignal<State>, x: i32, y: i32) {
+    state.update(|s| s.accent = Some(wheel_color(x as f64, y as f64)));
+}
+
+#[component]
+pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView {
+    let open = RwSignal::new(false);
+    let confirm = RwSignal::new(false);
+    let message = RwSignal::new("");
+    let themes_open = RwSignal::new(false);
+    // The pending close after the pointer leaves, so that coming back cancels it.
+    let closing = StoredValue::new(None::<TimeoutHandle>);
+    let keep_open = move || {
+        if let Some(t) = closing.get_value() {
+            t.clear();
+        }
+        closing.set_value(None);
+    };
+    let export = move || {
+        let json = state.with(|s| write_backup(s, theme.get()));
+        format!("data:application/json;charset=utf-8,{}", String::from(js_sys::encode_uri_component(&json)))
+    };
+    let reset = move |_| {
+        if !confirm.get_untracked() {
+            confirm.set(true);
+            return;
+        }
+        // Only our own keys: other sites on the same github.io address share this storage.
+        theme.set(Theme::Auto);
+        state.set(State::default());
+        if let Some(s) = storage() {
+            let _ = s.remove_item(THEME_KEY);
+        }
+        confirm.set(false);
+        message.set("All saved data was reset.");
+    };
+    let tasks = move || {
+        // Rebuild only when the set of tasks changes, so switches keep keyboard focus.
+        let list = Memo::new(move |_| state.with(groups));
+        move || list.get().into_iter().map(|g| view! {
+            <fieldset>
+                <legend>
+                    <label>
+                        <input type="checkbox" role="switch"
+                            prop:checked={let g = g.clone(); move || state.with(|s| !crate::section_off(s, &g))}
+                            on:change={let g = g.clone(); move |_| state.update(|s| crate::toggle_section(s, &g))} />
+                        <span>{format!("{:?}: {}", g.tab, g.title)}</span>
+                    </label>
+                </legend>
+                {g.items.into_iter().map(|i| {
+                    let (a, b) = (i.id.clone(), i.id);
+                    view! {
+                        <label>
+                            <input type="checkbox" role="switch"
+                                prop:checked=move || state.with(|s| !s.hidden.contains(&a))
+                                on:change:target=move |ev| {
+                                    let show = ev.target().checked();
+                                    state.update(|s| if show { s.hidden.remove(&b); } else { s.hidden.insert(b.clone()); });
+                                } />
+                            <span>{i.name}</span>
+                        </label>
+                    }
+                }).collect_view()}
+            </fieldset>
+        }).collect_view()
+    };
+    view! {
+        <div class="controls" on:keydown=move |ev| if ev.key() == "Escape" { open.set(false) }>
+            <div class="themes" class:open=move || themes_open.get() role="group" aria-label="Appearance"
+                on:mouseenter=move |_| keep_open()
+                on:mouseleave=move |_| {
+                    keep_open();
+                    let close = move || { let _ = themes_open.try_set(false); };
+                    closing.set_value(set_timeout_with_handle(close, LINGER).ok());
+                }
+                on:focusout=move |ev| {
+                    // Collapse once focus has left the whole control.
+                    let next = ev.related_target().and_then(|t| t.dyn_into::<web_sys::Node>().ok());
+                    let inside = ev.current_target()
+                        .and_then(|t| t.dyn_into::<web_sys::Node>().ok())
+                        .is_some_and(|group| group.contains(next.as_ref()));
+                    if !inside { themes_open.set(false); }
+                }>
+                {[(Theme::Light, "☀", "Light"), (Theme::Auto, "Auto", "Automatic, follows your browser"), (Theme::Dark, "☾", "Dark")]
+                    .map(|(t, face, label)| view! {
+                        <button aria-label=label title=label aria-pressed=move || (theme.get() == t).to_string()
+                            aria-expanded=move || (theme.get() == t).then(|| themes_open.get().to_string())
+                            on:click=move |_| {
+                                if themes_open.get_untracked() {
+                                    theme.set(t);
+                                }
+                                themes_open.update(|o| *o = !*o);
+                            }>{face}</button>
+                    })
+                    .collect_view()}
+            </div>
+            <button class="icon" aria-label="Settings" aria-expanded=move || open.get().to_string()
+                on:click=move |_| { open.update(|o| *o = !*o); confirm.set(false); message.set(""); }>"⚙"</button>
+            <Show when=move || open.get()>
+                <div class="panel" role="dialog" aria-label="Settings">
+                    <h2>"Memory"</h2>
+                    <p>"Your ticks, hidden tasks, custom tasks and history are saved in this browser only."</p>
+                    <div class="row">
+                        <a class="act" href=export download="tenno-tracker-settings.json">"Export Settings"</a>
+                        <label class="act">"Import Settings"
+                            <input type="file" accept=".json,application/json" class="file"
+                                on:change:target=move |ev| {
+                                    let input = ev.target();
+                                    let Some(file) = input.files().and_then(|f| f.get(0)) else { return };
+                                    input.set_value("");
+                                    wasm_bindgen_futures::spawn_local(async move {
+                                        let text = JsFuture::from(file.text()).await.ok().and_then(|t| t.as_string());
+                                        match text.as_deref().and_then(parse_backup) {
+                                            Some(b) => {
+                                                state.set(b.state);
+                                                theme.set(b.theme);
+                                                message.set("Settings imported.");
+                                            }
+                                            None => message.set("That file is not a Tenno Tracker export. Nothing changed."),
+                                        }
+                                    });
+                                } />
+                        </label>
+                        <button class="act danger" on:click=reset>
+                            {move || if confirm.get() { "Confirm: Erase Everything" } else { "Reset All Saved Data" }}
+                        </button>
+                    </div>
+                    <p role="status">{message}</p>
+                    <h2>"Highlight Color"</h2>
+                    <label class="mono">
+                        <input type="checkbox" role="switch"
+                            prop:checked=move || state.with(|s| !s.tinted)
+                            on:change:target=move |ev| { let on = ev.target().checked(); state.update(|s| s.tinted = !on); } />
+                        <span>"Black and White"</span>
+                    </label>
+                    <div class="colors" style:display=move || if state.with(|s| !s.tinted) { "none" } else { "" }>
+                        <div class="wheel" aria-hidden="true"
+                            on:pointerdown=move |ev| pick(state, ev.offset_x(), ev.offset_y())
+                            on:pointermove=move |ev| if ev.buttons() == 1 { pick(state, ev.offset_x(), ev.offset_y()) }></div>
+                        <label>"Hue"
+                            <input type="range" min="0" max="359"
+                                prop:value=move || state.with(|s| s.accent.map_or(295, |a| a.0)).to_string()
+                                on:input:target=move |ev| if let Ok(h) = ev.target().value().parse() {
+                                    state.update(|s| s.accent = Some((h, s.accent.map_or(90, |a| a.1))));
+                                } />
+                        </label>
+                        <button class="act" on:click=move |_| state.update(|s| s.accent = None)>"Use Default Color"</button>
+                    </div>
+                    <details class="dropdown">
+                        <summary>"Show or Hide Tasks"</summary>
+                        {tasks()}
+                    </details>
+                    <footer class="about">
+                        <p>{crate::VERSION}</p>
+                        <p>"Not affiliated with Digital Extremes. All rights reserved."</p>
+                    </footer>
+                </div>
+            </Show>
+        </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_reads_back() {
+        let mut state = State::default();
+        state.hidden.insert("sortie".into());
+        state.history.entry(20_810).or_default().shown.insert("sortie".into());
+        let b = parse_backup(&write_backup(&state, Theme::Light)).expect("own export");
+        assert!(b.theme == Theme::Light && b.state.hidden.contains("sortie"));
+        assert!(b.state.history[&20_810].shown.contains("sortie"));
+        assert!(parse_backup("{}").is_none());
+    }
+
+    #[test]
+    fn automatic_follows_the_browser() {
+        assert_eq!(Theme::parse(None), Theme::Auto);
+        assert!(!Theme::Auto.is_light(true) && Theme::Auto.is_light(false));
+        assert!(Theme::Light.is_light(true) && !Theme::Dark.is_light(false));
+    }
+
+    #[test]
+    fn wheel_points() {
+        assert_eq!(wheel_color(75.0, 0.0), (0, 170));
+        assert_eq!(wheel_color(150.0, 75.0), (90, 170));
+        assert_eq!(wheel_color(75.0, 75.0).1, 0);
+    }
+}
