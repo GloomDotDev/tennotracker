@@ -44,11 +44,11 @@
   --lens: linear-gradient(168deg, var(--glint), transparent 34%, transparent 66%, color-mix(in srgb, var(--glint) 75%, transparent));
 }
 /* Light mode turns everything over: a pale sky with dark stars, white glass and dark text. */
-:root[data-theme="light"]:not([data-mono]) {
+:root[data-theme="light"] {
   color-scheme: light;
-  --page: color-mix(in oklab, var(--accent) 22%, #d8d8dd);
+  --page: color-mix(in oklab, var(--accent) 14%, #e2e2e6);
   --page-ink: #0b0b0d;
-  --page-mute: color-mix(in oklab, var(--accent) 30%, #1a1a1e);
+  --page-mute: #141416;
   --face: linear-gradient(180deg, #fff, rgb(255 255 255 / 0) 60%), color-mix(in oklab, var(--accent) 4%, #fcfcfd);
   --item: var(--face);
   --panel-a: color-mix(in oklab, var(--accent) 4%, #fcfcfd);
@@ -61,15 +61,15 @@
   --glint: #fff;
   --drop: color-mix(in oklab, var(--accent) 40%, rgb(0 0 0 / .28));
   --ink: #0b0b0d;
-  --mute: color-mix(in oklab, var(--accent) 30%, #27272c);
-  --gloss: #fff;
+  --mute: #1f1f23;
+  --gloss: transparent;
   --deep: color-mix(in oklab, var(--accent) 30%, #fff);
   --soft: color-mix(in oklab, var(--accent) 70%, #000);
   --line: color-mix(in oklab, var(--accent) 45%, rgb(0 0 0 / .14));
-  --shade: #fff;
+  --shade: transparent;
   --star: color-mix(in oklab, var(--accent) 55%, #000);
-  --wash-a: 40%;
-  --wash-b: 30%;
+  --wash-a: 14%;
+  --wash-b: 10%;
   --glass: blur(4px) saturate(1.3);
   --raised: inset 0 -1px 0 rgb(0 0 0 / .08), 0 3px 0 var(--side), 0 8px 14px -6px var(--drop);
   --lens: linear-gradient(168deg, rgb(0 0 0 / .3), transparent 34%, transparent 66%, rgb(0 0 0 / .22));
@@ -78,12 +78,6 @@
 :root[data-accent] { --accent: oklch(0.5 var(--hi-c) var(--hi-h)); }
 /* Black and White: a grey highlight, and a filter on the root so no hue survives anywhere. */
 :root[data-mono] { --accent: #606060; filter: grayscale(1); }
-/* In light mode, Black and White is the dark one turned inside out, so it keeps the dark colours above. */
-:root[data-mono][data-theme="light"] { filter: grayscale(1) invert(1);
-  --page: #272727; --face: linear-gradient(180deg, #030303, #070707); --item: var(--face); --panel-a: #040404; --panel-b: #080808; --solid: #040404; --well: #1b1b1b;
-  --rim: rgb(255 255 255 / .42); --glint: rgb(255 255 255 / .6); --hi: rgb(255 255 255 / .16); --line: rgb(255 255 255 / .24); --side: #555; --drop: rgb(255 255 255 / .2);
-  --ink: #fff; --page-ink: #fff; --mute: #d4d4d4; --page-mute: #dcdcdc; --wash-a: 16%; --wash-b: 12%; }
-
 * { box-sizing: border-box; }
 html { background: var(--page); }
 body { margin: 0; min-height: 100vh; color: var(--ink); font: .9375rem/1.4 -apple-system, BlinkMacSystemFont, Inter, "Segoe UI", system-ui, sans-serif; }
@@ -173,8 +167,8 @@ input[type="checkbox"] { appearance: none; display: grid; place-content: center;
 input[type="checkbox"]:checked::after { content: ""; width: 5px; height: 9px; margin-top: -2px; border: solid #fff; border-width: 0 2.5px 2.5px 0; rotate: 45deg; }
 li input[type="checkbox"] { width: 22px; height: 22px; border-radius: 7px; }
 li input[type="checkbox"]:checked::after { width: 6px; height: 11px; }
-:root[data-theme="light"]:not([data-mono]) input[type="checkbox"]:not(:checked) { background: #fff; border-color: var(--rim); box-shadow: inset 0 2px 4px rgb(0 0 0 / .18); }
-:root[data-theme="light"]:not([data-mono]) input[type="checkbox"]:checked { border-color: #000; }
+:root[data-theme="light"] input[type="checkbox"]:not(:checked) { background: #fff; border-color: var(--rim); box-shadow: inset 0 2px 4px rgb(0 0 0 / .18); }
+:root[data-theme="light"] input[type="checkbox"]:checked { border-color: #000; }
 .tools label { display: flex; align-items: center; gap: 8px; }
 .dropdown { margin-top: 10px; border: 1px solid var(--rim); border-radius: var(--radius); padding: 6px 10px; }
 .dropdown summary { cursor: pointer; font-weight: 700; }
@@ -254,6 +248,13 @@ nav button.news .left { padding: 1px 7px; border-radius: 99px; background: var(-
 li.leaving { animation: leave 5s ease-in forwards; }
 @keyframes leave { to { opacity: 0; } }
 
+/* Light mode: larger, heavier small print and quieter stars behind it. */
+:root[data-theme="light"] .sky i { display: none; }
+:root[data-theme="light"] .title small { font-size: .76rem; font-weight: 500; }
+:root[data-theme="light"] .left { font-size: .8rem; }
+:root[data-theme="light"] dt { font-size: .74rem; }
+:root[data-theme="light"] .version { font-size: .8rem; }
+
 .brand { display: none; }
 
 /* Phones: the menu is a bar along the bottom that swipes sideways, and rows are sized for fingers. */
@@ -271,14 +272,15 @@ li.leaving { animation: leave 5s ease-in forwards; }
   nav button small { display: none; }
 
   .bar { align-items: center; gap: 10px; margin-bottom: 14px; }
-  .brand { display: flex; align-items: center; gap: 8px; order: 0; font-size: 1.1rem; font-weight: 700; color: var(--page-ink); }
+  /* The name gives up room to the open theme toggle, so the page below never moves. */
+  .brand { display: flex; flex: 1 1 0; min-width: 30px; overflow: hidden; white-space: nowrap; align-items: center; gap: 8px; order: 0; font-size: 1.1rem; font-weight: 700; color: var(--page-ink); }
   .controls { order: 1; }
   .themes, .icon { height: 40px; }
   .icon { min-width: 40px; }
   .themes.open button, .themes button[aria-pressed="true"] { min-width: 40px; }
   .summary { order: 2; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: 100%; }
   .summary > div { display: flex; flex-direction: column; justify-content: space-between; padding: 4px 8px 5px; }
-  dt { font-size: .62rem; line-height: 1.25; }
+  dt, :root[data-theme="light"] dt { font-size: .66rem; line-height: 1.25; }
   dd { font-size: .9rem; }
 
   .boardhead h2 { font-size: 1.9rem; }
@@ -295,4 +297,6 @@ li.leaving { animation: leave 5s ease-in forwards; }
   .add .choices button { height: 40px; }
   .version { padding-top: 20px; }
 }
+/* Narrow phones have no room for both, so only the logo stays while the toggle is open. */
+@media (max-width: 385px) { .bar:has(.themes.open) .brand { font-size: 0; } }
 @media (prefers-reduced-motion: reduce) { .check.busy .spin, .feed.busy { animation: none; } .themes button, li { transition: none; } .sky i { animation: none; opacity: .7; } }
