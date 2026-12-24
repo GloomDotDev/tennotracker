@@ -243,13 +243,45 @@ nav button.news .left { padding: 1px 7px; border-radius: 99px; background: var(-
 li.leaving { animation: leave 5s ease-in forwards; }
 @keyframes leave { to { opacity: 0; } }
 
+.brand { display: none; }
+
+/* Phones: the menu is a bar along the bottom that swipes sideways, and rows are sized for fingers. */
 @media (max-width: 760px) {
-  .layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .navgroup { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-  .navgroup h2 { grid-column: 1 / -1; }
-  nav button { gap: 4px; }
-  .title small { font-size: .66rem; }
-  .summary { display: grid; grid-template-columns: 1fr 1fr; width: 100%; order: 2; }
-  .boardhead h2 { font-size: 2rem; }
+  main { padding: max(10px, env(safe-area-inset-top)) 10px calc(92px + env(safe-area-inset-bottom)); }
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 0; }
+
+  nav { position: fixed; z-index: 20; left: 8px; right: 8px; bottom: calc(10px + env(safe-area-inset-bottom)); flex-direction: row; align-items: stretch; gap: 10px;
+    margin: 0; padding: 6px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  nav::-webkit-scrollbar { display: none; }
+  nav h1 { display: none; }
+  .navgroup { display: flex; flex: none; flex-direction: row; align-items: center; gap: 4px; }
+  .navgroup h2 { padding: 0 2px 0 4px; font-size: .65rem; }
+  nav button { flex: none; width: auto; min-height: 46px; gap: 8px; padding: 4px 12px; white-space: nowrap; }
+  nav button small { display: none; }
+
+  .bar { align-items: center; gap: 10px; margin-bottom: 14px; }
+  .brand { display: flex; align-items: center; gap: 8px; order: 0; font-size: 1.1rem; font-weight: 700; color: var(--page-ink); }
+  .controls { order: 1; }
+  .themes, .icon { height: 40px; }
+  .icon { min-width: 40px; }
+  .themes.open button, .themes button[aria-pressed="true"] { min-width: 40px; }
+  .summary { order: 2; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: 100%; }
+  .summary > div { display: flex; flex-direction: column; justify-content: space-between; padding: 4px 8px 5px; }
+  dt { font-size: .62rem; line-height: 1.25; }
+  dd { font-size: .9rem; }
+
+  .boardhead h2 { font-size: 1.9rem; }
+  ul { justify-items: stretch; }
+  li label { flex: 1; min-height: 48px; }
+  li.sub label { min-height: 44px; }
+  input[type="checkbox"] { width: 24px; height: 24px; }
+  .tick { width: 40px; height: 40px; }
+  .ticks { gap: 6px; }
+  .ticks svg { width: 17px; height: 17px; }
+  .act, .pick, .add > button { min-height: 40px; }
+  .add input { min-height: 44px; flex-basis: 100%; font-size: 16px; }
+  .add .pick { flex: 1; }
+  .add .choices button { height: 40px; }
+  .version { padding-top: 20px; }
 }
 @media (prefers-reduced-motion: reduce) { .check.busy .spin, .feed.busy { animation: none; } .themes button, li { transition: none; } .sky i { animation: none; opacity: .7; } }

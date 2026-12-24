@@ -2,7 +2,7 @@
 <html lang="en" data-mono>
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Tenno Tracker</title>
   <link data-trunk rel="css" href="style.css" />
   <link data-trunk rel="copy-file" href="assets/favicon.svg" />
@@ -24,6 +24,10 @@
       if (card && hit.matches("label, input[type=checkbox]")) press(card, .04);
       else if (!hit.matches("input[type=checkbox]")) press(hit, hit.offsetWidth > 120 ? .03 : .09);
     }, true);
+    // On phones the menu is fixed to the bottom, so start each section from the top.
+    addEventListener("click", (e) => {
+      if (e.target.closest?.("nav button") && matchMedia("(max-width: 760px)").matches) scrollTo(0, 0);
+    });
   </script>
 </head>
 <body></body>

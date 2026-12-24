@@ -2,9 +2,9 @@
 <html lang="en" data-mono>
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Tenno Tracker</title>
-  <link rel="stylesheet" href="./style-404ae2eee9b11f96.css" integrity="sha384-/LCRMZ8D34F3uDDwo/sPN7z/2Hrdpd6eXupvYNJkAV1Ujh8Dq27mYOM+DV5WB+7x"/>
+  <link rel="stylesheet" href="./style-08c52acbfd27f897.css" integrity="sha384-WNEEt52XqZTDvNI1xaAyT7fh8rk/1nryb4l1lhlcLP027hzbPKmx6PglBYzt+zCM"/>
   
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   
@@ -17,7 +17,7 @@ window.wasmBindings = bindings;
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: './tennotracker-3a583e23a7b08f29_bg.wasm' });
+    wasm = await init({ module_or_path: './tennotracker-bd59201dd66916ca_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -42,7 +42,11 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       if (card && hit.matches("label, input[type=checkbox]")) press(card, .04);
       else if (!hit.matches("input[type=checkbox]")) press(hit, hit.offsetWidth > 120 ? .03 : .09);
     }, true);
+    // On phones the menu is fixed to the bottom, so start each section from the top.
+    addEventListener("click", (e) => {
+      if (e.target.closest?.("nav button") && matchMedia("(max-width: 760px)").matches) scrollTo(0, 0);
+    });
   </script>
-<link rel="modulepreload" href="./tennotracker-ebbd071989cb574a.js" crossorigin="anonymous" integrity="sha384-7Vo4SkQiYsOgcdeb8AsYDmc+NHDPZHY+Gdr9aH7tzzA2hssX2tGC3VveakqfVgIy"><link rel="preload" href="./tennotracker-3a583e23a7b08f29_bg.wasm" crossorigin="anonymous" integrity="sha384-qgQ2Qu4ejyBHZSTlqurnHqtjR05tfuPdUlD3mm6SeHC6a9cONSCTc1gUOYpCMnfi" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="./tennotracker-ebbd071989cb574a.js" crossorigin="anonymous" integrity="sha384-7Vo4SkQiYsOgcdeb8AsYDmc+NHDPZHY+Gdr9aH7tzzA2hssX2tGC3VveakqfVgIy"><link rel="preload" href="./tennotracker-bd59201dd66916ca_bg.wasm" crossorigin="anonymous" integrity="sha384-b2LYrQa8+mHpUJTyioLsDe/wPycG8+cSWaDWoV2+kWHCY1oVxsuA1DlvGkN55pIQ" as="fetch" type="application/wasm"></head>
 <body></body>
 </html>

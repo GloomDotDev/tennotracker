@@ -536,6 +536,8 @@ fn App() -> impl IntoView {
                 </nav>
                 <div class="content">
                     <div class="bar">
+                        // Shown on phones, where the menu moves to the bottom of the screen.
+                        <div class="brand" aria-hidden="true"><span class="logo" inner_html=include_str!("../assets/logo.svg")></span>"Tenno Tracker"</div>
                         <menu::Summary state now />
                         <menu::Controls state theme />
                     </div>
