@@ -9,6 +9,22 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <link data-trunk rel="copy-dir" href="assets/fonts" />
   <link data-trunk rel="rust" data-wasm-opt="z" />
+  <script>
+    // A short press and spring back on whatever was clicked. Small controls dip further than big ones.
+    // It uses `scale`, so it sits on top of any movement the element already has.
+    addEventListener("click", (e) => {
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const hit = e.target.closest?.("button, a.act, label, input, .wheel, .summary > div");
+      if (!hit || hit.disabled || hit.closest("li.locked")) return;
+      const press = (el, depth) => el.animate(
+        [{ scale: 1 }, { scale: 1 - depth, offset: .3 }, { scale: 1 + depth / 3, offset: .7 }, { scale: 1 }],
+        { duration: 260, easing: "ease-out" });
+      const card = hit.closest("li");
+      if (hit.matches("input[type=checkbox]")) press(hit, .2);
+      if (card && hit.matches("label, input[type=checkbox]")) press(card, .04);
+      else if (!hit.matches("input[type=checkbox]")) press(hit, hit.offsetWidth > 120 ? .03 : .09);
+    }, true);
+  </script>
 </head>
 <body></body>
 </html>

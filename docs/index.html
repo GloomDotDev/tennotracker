@@ -27,6 +27,22 @@ try {
 dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
 
 </script>
+  <script>
+    // A short press and spring back on whatever was clicked. Small controls dip further than big ones.
+    // It uses `scale`, so it sits on top of any movement the element already has.
+    addEventListener("click", (e) => {
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const hit = e.target.closest?.("button, a.act, label, input, .wheel, .summary > div");
+      if (!hit || hit.disabled || hit.closest("li.locked")) return;
+      const press = (el, depth) => el.animate(
+        [{ scale: 1 }, { scale: 1 - depth, offset: .3 }, { scale: 1 + depth / 3, offset: .7 }, { scale: 1 }],
+        { duration: 260, easing: "ease-out" });
+      const card = hit.closest("li");
+      if (hit.matches("input[type=checkbox]")) press(hit, .2);
+      if (card && hit.matches("label, input[type=checkbox]")) press(card, .04);
+      else if (!hit.matches("input[type=checkbox]")) press(hit, hit.offsetWidth > 120 ? .03 : .09);
+    }, true);
+  </script>
 <link rel="modulepreload" href="./tennotracker-ebbd071989cb574a.js" crossorigin="anonymous" integrity="sha384-7Vo4SkQiYsOgcdeb8AsYDmc+NHDPZHY+Gdr9aH7tzzA2hssX2tGC3VveakqfVgIy"><link rel="preload" href="./tennotracker-3a583e23a7b08f29_bg.wasm" crossorigin="anonymous" integrity="sha384-qgQ2Qu4ejyBHZSTlqurnHqtjR05tfuPdUlD3mm6SeHC6a9cONSCTc1gUOYpCMnfi" as="fetch" type="application/wasm"></head>
 <body></body>
 </html>
