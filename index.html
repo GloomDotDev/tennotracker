@@ -10,24 +10,58 @@
   <link data-trunk rel="copy-dir" href="assets/fonts" />
   <link data-trunk rel="rust" data-wasm-opt="z" />
   <script>
-    // A short press and spring back on whatever was clicked. Small controls dip further than big ones.
+    // A slight press on whatever was clicked. Small controls dip a little further than big ones.
     // It uses `scale`, so it sits on top of any movement the element already has.
     addEventListener("click", (e) => {
       if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       const hit = e.target.closest?.("button, a.act, label, input, .wheel, .summary > div");
       if (!hit || hit.disabled || hit.closest("li.locked")) return;
       const press = (el, depth) => el.animate(
-        [{ scale: 1 }, { scale: 1 - depth, offset: .3 }, { scale: 1 + depth / 3, offset: .7 }, { scale: 1 }],
-        { duration: 260, easing: "ease-out" });
+        [{ scale: 1 }, { scale: 1 - depth, offset: .4 }, { scale: 1 }],
+        { duration: 180, easing: "ease-out" });
       const card = hit.closest("li");
-      if (hit.matches("input[type=checkbox]")) press(hit, .2);
-      if (card && hit.matches("label, input[type=checkbox]")) press(card, .04);
-      else if (!hit.matches("input[type=checkbox]")) press(hit, hit.offsetWidth > 120 ? .03 : .09);
+      if (hit.matches("input[type=checkbox]")) press(hit, .08);
+      if (card && hit.matches("label, input[type=checkbox]")) press(card, .012);
+      else if (!hit.matches("input[type=checkbox]")) press(hit, hit.offsetWidth > 120 ? .01 : .04);
     }, true);
-    // On phones the menu is fixed to the bottom, so start each section from the top.
-    addEventListener("click", (e) => {
-      if (e.target.closest?.("nav button") && matchMedia("(max-width: 760px)").matches) scrollTo(0, 0);
-    });
+    // On phones the menu is a bar at the bottom. Tap it or swipe up on it to open every section.
+    (() => {
+      const phone = matchMedia("(max-width: 760px)");
+      const menu = () => document.querySelector("nav");
+      const open = (on) => {
+        menu().classList.toggle("open", on);
+        menu().querySelector(".sheet").setAttribute("aria-expanded", on);
+        if (on) menu().scrollTop = menu().scrollHeight;
+      };
+      addEventListener("click", (e) => {
+        if (!phone.matches || !menu()) return;
+        // A tap outside the open menu only closes it, so nothing underneath gets ticked by accident.
+        if (!menu().contains(e.target)) {
+          if (menu().classList.contains("open")) { e.preventDefault(); e.stopPropagation(); open(false); }
+          return;
+        }
+        const step = e.target.closest("[data-step]");
+        if (e.target.closest(".sheet")) open(!menu().classList.contains("open"));
+        else if (step) {
+          const all = [...menu().querySelectorAll(".navgroup button")];
+          const at = all.findIndex((b) => b.classList.contains("active"));
+          all[(Math.max(at, 0) + Number(step.dataset.step) + all.length) % all.length]?.click();
+        } else if (e.target.closest(".navgroup button")) { open(false); scrollTo(0, 0); }
+      }, true);
+      addEventListener("keydown", (e) => { if (e.key === "Escape" && menu()?.classList.contains("open")) open(false); });
+      let from = null;
+      addEventListener("touchstart", (e) => { from = e.target.closest?.(".dock") ? e.touches[0].clientY : null; }, { passive: true });
+      addEventListener("touchend", (e) => {
+        if (from === null) return;
+        const moved = e.changedTouches[0].clientY - from;
+        if (Math.abs(moved) > 24) open(moved < 0);
+        from = null;
+      }, { passive: true });
+      addEventListener("wheel", (e) => {
+        if (phone.matches && e.target.closest?.(".dock")) open(true);
+      }, { passive: true });
+      phone.addEventListener("change", () => menu() && open(false));
+    })();
   </script>
 </head>
 <body></body>

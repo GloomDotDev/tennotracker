@@ -209,8 +209,8 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
             </div>
             <button class="icon" aria-label="Settings" aria-expanded=move || open.get().to_string()
                 on:click=move |_| { open.update(|o| *o = !*o); confirm.set(false); message.set(""); }>"⚙"</button>
-            <Show when=move || open.get()>
-                <div class="panel" role="dialog" aria-label="Settings">
+            // Always in the page, so that it can shrink away as well as pop out.
+            <div class="panel" class:open=move || open.get() role="dialog" aria-label="Settings">
                     <h2>"Memory"</h2>
                     <p>"Your ticks, hidden tasks, custom tasks and history are saved in this browser only."</p>
                     <div class="row">
@@ -267,8 +267,7 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
                         <p>{crate::VERSION}</p>
                         <p>"Not affiliated with Digital Extremes. All rights reserved."</p>
                     </footer>
-                </div>
-            </Show>
+            </div>
         </div>
     }
 }

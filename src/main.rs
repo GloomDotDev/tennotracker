@@ -78,6 +78,49 @@ fn cross_icon() -> impl IntoView {
 /// Task id -> when it was ticked, for rows that are still fading.
 type Leaving = RwSignal<BTreeMap<String, i64>>;
 
+/// Rows on their way out after a hide or skip: when it was pressed, and whether it was a skip.
+/// Nothing changes until `FADE` is up, so Undo only has to forget the row.
+#[derive(Clone, Copy)]
+struct Pending(RwSignal<BTreeMap<String, (i64, bool)>>);
+
+impl Pending {
+    fn get(self, key: &str) -> Option<(i64, bool)> {
+        self.0.with(|p| p.get(key).copied())
+    }
+
+    fn undo(self, key: &str) {
+        self.0.update(|p| {
+            p.remove(key);
+        });
+    }
+
+    fn defer(self, key: String, skip: bool, act: impl FnOnce() + 'static) {
+        let n = now_ms();
+        self.0.update(|p| {
+            p.insert(key.clone(), (n, skip));
+        });
+        set_timeout(
+            move || {
+                if self.0.with_untracked(|p| p.get(&key).map(|v| v.0)) == Some(n) {
+                    act();
+                    self.undo(&key);
+                }
+            },
+            FADE,
+        );
+    }
+}
+
+/// The Undo button a row shows while it is on its way out.
+fn undo_button(pending: Pending, key: String) -> impl IntoView {
+    move || {
+        pending.get(&key).map(|_| {
+            let key = key.clone();
+            view! { <button type="button" class="act undo" on:click=move |_| pending.undo(&key)>"Undo"</button> }
+        })
+    }
+}
+
 fn is_skipped(s: &State, i: &Item, now: i64) -> bool {
     s.skipped.get(&i.id) == Some(&period(i.reset, now))
 }
@@ -293,6 +336,7 @@ fn App() -> impl IntoView {
     let state = RwSignal::new(load());
     let now = RwSignal::new(now_ms());
     let show_hidden = RwSignal::new(false);
+    provide_context(Pending(RwSignal::new(BTreeMap::new())));
     let leaving: Leaving = RwSignal::new(BTreeMap::new());
     let theme = RwSignal::new(menu::Theme::parse(
         storage().and_then(|s| s.get_item(menu::THEME_KEY).ok().flatten()).as_deref(),
@@ -533,6 +577,18 @@ fn App() -> impl IntoView {
                             <span class="left">{total}</span>
                         </button>
                     </div>
+                    // Phones only: the collapsed bar. index.html opens and closes the menu above it.
+                    <div class="dock">
+                        <button type="button" data-step="-1" aria-label="Previous section">"‹"</button>
+                        <button type="button" class="sheet" class:news=move || { unseen.get() > 0 } aria-expanded="false">
+                            <span class="now">{move || match selected.get() {
+                                s if s == ALERTS || s == COMPLETED => s,
+                                _ => current.get().map_or_else(|| "Menu".to_string(), |g| g.title.to_string()),
+                            }}</span>
+                            <span class="hint">"All sections"</span>
+                        </button>
+                        <button type="button" data-step="1" aria-label="Next section">"›"</button>
+                    </div>
                 </nav>
                 <div class="content">
                     <div class="bar">
@@ -713,15 +769,28 @@ fn alert_card(
             leaving.update(|l| { l.remove(&key); });
         }
     };
+    let pending = expect_context::<Pending>();
+    let key = alert_key(&a.id);
+    let (key2, key4) = (key.clone(), key.clone());
     let id4 = a.id;
-    let toggle = move |_| state.update(|s| {
-        if !s.hidden_alerts.remove(&id4) {
-            s.hidden_alerts.retain(|h| current2.contains(h));
-            s.hidden_alerts.insert(id4.clone());
+    let toggle = move |_| {
+        // Unhiding is immediate; hiding waits, so it can be undone.
+        if state.with_untracked(|s| s.hidden_alerts.contains(&id4)) {
+            state.update(|s| {
+                s.hidden_alerts.remove(&id4);
+            });
+            return;
         }
-    });
+        let (id, current) = (id4.clone(), current2.clone());
+        pending.defer(key.clone(), false, move || {
+            state.update(|s| {
+                s.hidden_alerts.retain(|h| current.contains(h));
+                s.hidden_alerts.insert(id);
+            })
+        });
+    };
     view! {
-        <li class="alert" class:gift=a.gift class:done=move || done.get() class:faded=move || hidden.get()
+        <li class="alert" class:fizzle=move || pending.get(&key2).is_some() class:gift=a.gift class:done=move || done.get() class:faded=move || hidden.get()
             class:leaving=move || !in_completed && leaving.with(|l| l.contains_key(&fading))
             style:display=move || {
                 let gone = !in_completed && done.get() && !leaving.with(|l| l.contains_key(&fading2));
@@ -741,6 +810,7 @@ fn alert_card(
                     aria-label=move || format!("{} {label}", if hidden.get() { "Unhide" } else { "Hide" })
                     title=move || if hidden.get() { "Unhide" } else { "Hide alert" }>{eye_icon()}</button>
             </div>
+            {undo_button(pending, key4)}
         </li>
     }
 }
@@ -843,28 +913,48 @@ fn row(
                     leaving.update(|l| { l.remove(&c); });
                 }
             };
+            let pending = expect_context::<Pending>();
+            let key = d.clone();
+            let (key2, key3, key4, key5) = (key.clone(), key.clone(), key.clone(), key.clone());
+            // Hiding, removing and skipping wait out their animation, so they can be undone.
             let hide = move |_| {
-                state.update(|s| {
-                    if custom {
-                        s.custom.retain(|t| t.0 != d);
-                        s.done.remove(&d);
-                    } else if !s.hidden.remove(&e) {
-                        s.hidden.insert(e.clone());
-                    }
+                if !custom && state.with_untracked(|s| s.hidden.contains(&e)) {
+                    state.update(|s| {
+                        s.hidden.remove(&e);
+                    });
+                    return;
+                }
+                let (d, e) = (d.clone(), e.clone());
+                pending.defer(key.clone(), false, move || {
+                    state.update(|s| {
+                        if custom {
+                            s.custom.retain(|t| t.0 != d);
+                            s.done.remove(&d);
+                        } else {
+                            s.hidden.insert(e);
+                        }
+                    })
                 });
             };
             let skip = move |_| {
                 let p = period(own, now_ms());
-                state.update(|s| {
-                    if s.skipped.get(&g) == Some(&p) {
+                if state.with_untracked(|s| s.skipped.get(&g) == Some(&p)) {
+                    state.update(|s| {
                         s.skipped.remove(&g);
-                    } else {
-                        s.skipped.insert(g.clone(), p);
-                    }
+                    });
+                    return;
+                }
+                let g = g.clone();
+                pending.defer(key2.clone(), true, move || {
+                    state.update(|s| {
+                        s.skipped.insert(g, p);
+                    })
                 });
             };
             view! {
-                <li class:done=done.clone() class:faded=hidden_class class:sub=sub class:locked=locked
+                <li class:fizzle=move || pending.get(&key3).is_some_and(|p| !p.1)
+                    class:slide=move || pending.get(&key4).is_some_and(|p| p.1)
+                    class:done=done.clone() class:faded=hidden_class class:sub=sub class:locked=locked
                     title=move || locked().then_some("Available when Baro Ki'Teer is in a relay")
                     class:leaving=move || !in_completed && leaving.with(|l| l.contains_key(&f))
                     style:display={
@@ -898,6 +988,7 @@ fn row(
                             }
                         })}
                     </div>
+                    {undo_button(pending, key5)}
                 </li>
             }
 }
