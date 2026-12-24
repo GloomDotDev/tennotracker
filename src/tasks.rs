@@ -39,7 +39,7 @@ pub const GROUPS: &[Group] = &[
     Group {
         tab: Tab::Daily,
         title: "Sorties and Alerts",
-        reset: Reset::Daily,
+        reset: Reset::Sortie,
         tasks: &[
             ("syn-alerts", "Syndicate Alerts"),
             ("sortie", "Sortie"),

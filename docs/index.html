@@ -17,7 +17,7 @@ window.wasmBindings = bindings;
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: './tennotracker-3edac9fc4114b97f_bg.wasm' });
+    wasm = await init({ module_or_path: './tennotracker-3a583e23a7b08f29_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -27,6 +27,6 @@ try {
 dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
 
 </script>
-<link rel="modulepreload" href="./tennotracker-ebbd071989cb574a.js" crossorigin="anonymous" integrity="sha384-7Vo4SkQiYsOgcdeb8AsYDmc+NHDPZHY+Gdr9aH7tzzA2hssX2tGC3VveakqfVgIy"><link rel="preload" href="./tennotracker-3edac9fc4114b97f_bg.wasm" crossorigin="anonymous" integrity="sha384-xV5ERELAL15+O1qJZfG4JR2nC373s0LKwUmyJKLaNDYabXvfXAeIM/R83WMHLVgE" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="./tennotracker-ebbd071989cb574a.js" crossorigin="anonymous" integrity="sha384-7Vo4SkQiYsOgcdeb8AsYDmc+NHDPZHY+Gdr9aH7tzzA2hssX2tGC3VveakqfVgIy"><link rel="preload" href="./tennotracker-3a583e23a7b08f29_bg.wasm" crossorigin="anonymous" integrity="sha384-qgQ2Qu4ejyBHZSTlqurnHqtjR05tfuPdUlD3mm6SeHC6a9cONSCTc1gUOYpCMnfi" as="fetch" type="application/wasm"></head>
 <body></body>
 </html>
