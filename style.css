@@ -36,11 +36,12 @@
   --star: #fff;
   --wash-a: 55%;
   --wash-b: 42%;
-  --glass: blur(3px) saturate(1.3);
+  --glass: blur(10px) saturate(1.6);
   --control: 34px;
-  --radius: 10px;
-  --card: 12px;
-  --raised: 0 0 0 .5px var(--glint), inset 0 1px 0 var(--hi), inset 0 -2px 3px rgb(0 0 0 / .18), 0 4px 0 var(--side), 0 10px 14px -4px var(--drop);
+  --radius: 14px;
+  --card: 18px;
+  --raised: inset 1px 1px 1px -.5px var(--hi), inset -1px -1px 1px -.5px var(--hi), inset 0 0 9px -3px rgb(0 0 0 / .45), 0 4px 0 var(--side), 0 10px 14px -4px var(--drop);
+  --lens: linear-gradient(168deg, var(--glint), transparent 34%, transparent 66%, color-mix(in srgb, var(--glint) 75%, transparent));
 }
 /* Light mode turns everything over: a pale sky with dark stars, white glass and dark text. */
 :root[data-theme="light"]:not([data-mono]) {
@@ -100,6 +101,12 @@ button { cursor: pointer; }
 /* Frosted glass, so the stars show softly through each surface. */
 nav, li, .summary > div, .themes, .icon, .panel, .add input, .add > button, .pick, .choices, .titleline span {
   -webkit-backdrop-filter: var(--glass); backdrop-filter: var(--glass); }
+/* Liquid glass edge: a ring that is thickest to the eye where light would catch, and fades out along the sides. */
+.summary > div, .themes, .icon, .titleline span, .add > button, .pick { position: relative; }
+li::after, .summary > div::after, .themes::after, .icon::after, .titleline span::after, .add > button::after, .pick::after, .tick::after, .act::after, nav button.active::after {
+  content: ""; position: absolute; inset: -1px; padding: 1.5px; border-radius: inherit; background: var(--lens); pointer-events: none;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
+.tick, nav button.active { position: relative; }
 
 /* Side bar */
 nav { display: flex; flex-direction: column; gap: 6px; padding: 12px 8px; margin-bottom: 7px; border-radius: var(--card); color: var(--ink);
@@ -130,7 +137,7 @@ dd { margin: 0; font-size: 1rem; font-weight: 700; font-variant-numeric: tabular
 .themes, .icon { height: var(--control); background: var(--face); border: 1px solid var(--rim); border-radius: var(--radius); box-shadow: var(--raised); }
 .icon { width: var(--control); padding: 0; font-size: 1.05rem; background: var(--panel-a); color: var(--ink); }
 .themes { display: flex; padding: 2px; }
-.themes button { max-width: 80px; padding: 0 10px; overflow: hidden; white-space: nowrap; background: none; border: 0; border-radius: 8px; font-size: .85rem; font-weight: 600;
+.themes button { max-width: 80px; padding: 0 10px; overflow: hidden; white-space: nowrap; background: none; border: 0; border-radius: 11px; font-size: .85rem; font-weight: 600;
   transition: max-width .3s ease, padding .3s ease, opacity .25s ease, visibility .3s; }
 .themes button[aria-pressed="true"] { background: var(--accent); color: #fff; }
 .themes:not(.open) button[aria-pressed="false"] { max-width: 0; padding: 0; opacity: 0; visibility: hidden; }
@@ -203,7 +210,7 @@ li label:focus-within { outline: 2px solid var(--soft); outline-offset: -3px; bo
 li.done .name { color: var(--mute); text-decoration: line-through; }
 .ticks { display: flex; flex: none; gap: 5px; }
 .ticks svg { width: 14px; height: 14px; }
-.tick { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; background: var(--face); border: 1px solid var(--rim); border-radius: var(--radius); box-shadow: inset 0 1px 0 var(--hi), 0 3px 0 var(--side), 0 4px 6px -2px var(--drop); }
+.tick { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; background: var(--face); border: 1px solid var(--rim); border-radius: 50%; box-shadow: inset 0 1px 0 var(--hi), 0 3px 0 var(--side), 0 4px 6px -2px var(--drop); }
 .tick:active { transform: translateY(2px); box-shadow: none; }
 .icon-in { display: grid; place-items: center; }
 .empty { color: var(--page-mute); font-weight: 600; }
