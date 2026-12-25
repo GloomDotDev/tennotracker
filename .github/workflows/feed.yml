@@ -1,0 +1,37 @@
+name: Backup feed
+
+# Copies the game's world state to the "feed" branch, which the site reads when the live service is down.
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: feed
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+        working-directory: feed
+      - run: curl -fsS --retry 3 --max-time 60 -o "$RUNNER_TEMP/world.json" https://api.warframe.com/cdn/worldState.php
+      - run: |
+          mkdir "$RUNNER_TEMP/out"
+          node feed/convert.mjs "$RUNNER_TEMP/world.json" "$RUNNER_TEMP/out/feed.json"
+      # One commit, replaced each time, so the history does not grow.
+      - env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/out"
+          git init -q -b feed
+          git add feed.json
+          git -c user.name=github-actions -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q --allow-empty-message -m ""
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" feed

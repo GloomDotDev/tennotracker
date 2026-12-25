@@ -695,8 +695,9 @@ fn alerts_page(
         });
         match (busy.get(), live.failed, ago) {
             (true, _, _) => "Checking…".to_string(),
-            (_, true, Some(ago)) => format!("Couldn't reach the alert service. Showing what it said {ago}."),
-            (_, true, None) => "Couldn't reach the alert service. Try again in a moment.".to_string(),
+            (_, true, Some(ago)) => format!("The alert service could not be reached. Showing alerts from {ago}."),
+            (_, true, None) => "The alert service could not be reached.".to_string(),
+            (_, false, Some(ago)) if live.backup => format!("From the backup feed, updated {ago}"),
             (_, false, Some(ago)) => format!("Checked {ago}"),
             (_, false, None) => "Checking…".to_string(),
         }

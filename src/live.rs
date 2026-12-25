@@ -1,5 +1,6 @@
 //! Live times from the community world-state API (api.warframestat.us, PC).
-//! Everything here is optional: if a request fails, the built-in clocks are used.
+//! If it fails, a copy that a scheduled job keeps on the "feed" branch is read instead
+//! (see .github/workflows/feed.yml). If that fails too, the built-in clocks are used.
 
 use crate::alerts::{self, Alert};
 use serde::Deserialize;
@@ -8,6 +9,9 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
 const API: &str = "https://api.warframestat.us/pc";
+const BACKUP: &str = "https://raw.githubusercontent.com/GloomDotDev/tennotracker/feed/feed.json";
+/// A copy older than this is no use: the job that writes it has stopped.
+const BACKUP_MAX_AGE: i64 = 3 * 3_600_000;
 
 #[derive(Deserialize)]
 struct Event {
@@ -15,6 +19,16 @@ struct Event {
     expiry: String,
     #[serde(default)]
     location: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Copy {
+    updated: String,
+    alerts: serde_json::Value,
+    sortie: Option<serde_json::Value>,
+    archon_hunt: Option<serde_json::Value>,
+    void_trader: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Default)]
@@ -34,6 +48,8 @@ pub struct Live {
     /// When the feed last answered, and whether the latest try failed.
     pub checked: Option<i64>,
     pub failed: bool,
+    /// Whether the alerts on show came from the backup copy.
+    pub backup: bool,
 }
 
 thread_local! {
@@ -45,12 +61,12 @@ pub fn get() -> Live {
     LIVE.with(|l| l.borrow().clone())
 }
 
-async fn text(path: &str) -> Option<String> {
+async fn text(url: &str) -> Option<String> {
     let window = web_sys::window()?;
     // Skip the browser's cache, so that asking again really asks the feed.
     let fresh = web_sys::RequestInit::new();
     fresh.set_cache(web_sys::RequestCache::NoStore);
-    let response: web_sys::Response = JsFuture::from(window.fetch_with_str_and_init(&format!("{API}/{path}"), &fresh))
+    let response: web_sys::Response = JsFuture::from(window.fetch_with_str_and_init(url, &fresh))
         .await
         .ok()?
         .dyn_into()
@@ -61,19 +77,40 @@ async fn text(path: &str) -> Option<String> {
     JsFuture::from(response.text().ok()?).await.ok()?.as_string()
 }
 
-async fn fetch(path: &str) -> Option<Event> {
-    serde_json::from_str(&text(path).await?).ok()
+/// The backup copy, if it can be read and is recent.
+async fn backup() -> Option<Copy> {
+    let copy: Copy = serde_json::from_str(&text(BACKUP).await?).ok()?;
+    (js_sys::Date::now() as i64 - millis(&copy.updated) < BACKUP_MAX_AGE).then_some(copy)
 }
 
-/// Asks the feed for alerts and records how it went.
+/// One part of the live answer, or else the same part of the backup.
+async fn event(path: &str, copy: &mut Option<Option<Copy>>, part: fn(&Copy) -> &Option<serde_json::Value>) -> Option<Event> {
+    let live = text(&format!("{API}/{path}")).await.and_then(|t| serde_json::from_str(&t).ok());
+    if live.is_some() {
+        return live;
+    }
+    // Only ask for the backup once, however many parts are missing.
+    if copy.is_none() {
+        *copy = Some(backup().await);
+    }
+    let value = part(copy.as_ref()?.as_ref()?).clone()?;
+    serde_json::from_value(value).ok()
+}
+
+/// Asks for alerts and records how it went.
 pub async fn check_alerts() {
-    let found = text("alerts?language=en").await.and_then(|t| alerts::parse(&t, millis));
+    let read = |t: &str| alerts::parse(t, millis);
+    let mut found = text(&format!("{API}/alerts?language=en")).await.and_then(|t| read(&t)).map(|a| (a, js_sys::Date::now() as i64, false));
+    if found.is_none() {
+        found = backup().await.and_then(|c| Some((read(&c.alerts.to_string())?, millis(&c.updated), true)));
+    }
     LIVE.with(|l| {
         let mut l = l.borrow_mut();
         l.failed = found.is_none();
-        if let Some(a) = found {
-            l.alerts = Some(a);
-            l.checked = Some(js_sys::Date::now() as i64);
+        if let Some((alerts, at, from_backup)) = found {
+            l.alerts = Some(alerts);
+            l.checked = Some(at);
+            l.backup = from_backup;
         }
     });
 }
@@ -85,14 +122,15 @@ fn millis(iso: &str) -> i64 {
 pub fn refresh() {
     wasm_bindgen_futures::spawn_local(check_alerts());
     wasm_bindgen_futures::spawn_local(async {
-        if let Some(e) = fetch("voidTrader").await {
+        let mut copy = None;
+        if let Some(e) = event("voidTrader", &mut copy, |c| &c.void_trader).await {
             let baro = Baro { arrives: millis(&e.activation), leaves: millis(&e.expiry), relay: e.location };
             LIVE.with(|l| l.borrow_mut().baro = Some(baro));
         }
-        if let Some(e) = fetch("sortie").await {
+        if let Some(e) = event("sortie", &mut copy, |c| &c.sortie).await {
             LIVE.with(|l| l.borrow_mut().sortie = Some(millis(&e.expiry)));
         }
-        if let Some(e) = fetch("archonHunt").await {
+        if let Some(e) = event("archonHunt", &mut copy, |c| &c.archon_hunt).await {
             LIVE.with(|l| l.borrow_mut().weekly = Some(millis(&e.expiry)));
         }
     });
