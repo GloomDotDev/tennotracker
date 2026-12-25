@@ -10,8 +10,8 @@ use wasm_bindgen_futures::JsFuture;
 
 const API: &str = "https://api.warframestat.us/pc";
 const BACKUP: &str = "https://raw.githubusercontent.com/GloomDotDev/tennotracker/feed/feed.json";
-/// A copy older than this is no use: the job that writes it has stopped.
-const BACKUP_MAX_AGE: i64 = 3 * 3_600_000;
+/// The copy's source updates about once a day. Older than this, something has stopped.
+const BACKUP_MAX_AGE: i64 = 36 * 3_600_000;
 
 #[derive(Deserialize)]
 struct Event {

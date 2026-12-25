@@ -691,13 +691,15 @@ fn alerts_page(
         let ago = live.checked.map(|c| match (t - c).max(0) / 60_000 {
             0 => "just now".to_string(),
             1 => "1 minute ago".to_string(),
-            n => format!("{n} minutes ago"),
+            n if n < 60 => format!("{n} minutes ago"),
+            n if n < 120 => "1 hour ago".to_string(),
+            n => format!("{} hours ago", n / 60),
         });
         match (busy.get(), live.failed, ago) {
             (true, _, _) => "Checking…".to_string(),
             (_, true, Some(ago)) => format!("The alert service could not be reached. Showing alerts from {ago}."),
             (_, true, None) => "The alert service could not be reached.".to_string(),
-            (_, false, Some(ago)) if live.backup => format!("From the backup feed, updated {ago}"),
+            (_, false, Some(ago)) if live.backup => format!("From the backup feed. Game data from {ago}; newer alerts may be missing."),
             (_, false, Some(ago)) => format!("Checked {ago}"),
             (_, false, None) => "Checking…".to_string(),
         }
