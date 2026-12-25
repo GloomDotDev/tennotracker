@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Tenno Tracker</title>
-  <link rel="stylesheet" href="./style-a3040d1d6eb2ed1f.css" integrity="sha384-IyJj6/gvcitPqfJxfKO5Et85um2G6NHZT76oXOl1oaKbANNeHNRMmDV970NvWqnw"/>
+  <link rel="stylesheet" href="./style-afd985dccd3e7a5e.css" integrity="sha384-8d49ZDIMYuena0eyMk7aNjhbpEx31b9C46PBZCRO5hPCOlfjyC2SsR0YhqfL7nwb"/>
   
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   
@@ -17,7 +17,7 @@ window.wasmBindings = bindings;
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: './tennotracker-d8199ffa1cfad7a3_bg.wasm' });
+    wasm = await init({ module_or_path: './tennotracker-3a463eaa2ac1489a_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -81,6 +81,6 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       phone.addEventListener("change", () => menu() && open(false));
     })();
   </script>
-<link rel="modulepreload" href="./tennotracker-069bd9bf0561c7da.js" crossorigin="anonymous" integrity="sha384-C/c9pB/OI2hp8WKErUl6DZ7xdw8EoR5voLL1x5SadezHgmZvJiQCO2pqG4YqznY7"><link rel="preload" href="./tennotracker-d8199ffa1cfad7a3_bg.wasm" crossorigin="anonymous" integrity="sha384-qDD4VY0xOPz37bjM3LI/1reUSLV+gBlPzmExAOFvR0dz4tYNvEOD7vaYjpsncwDe" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="./tennotracker-069bd9bf0561c7da.js" crossorigin="anonymous" integrity="sha384-C/c9pB/OI2hp8WKErUl6DZ7xdw8EoR5voLL1x5SadezHgmZvJiQCO2pqG4YqznY7"><link rel="preload" href="./tennotracker-3a463eaa2ac1489a_bg.wasm" crossorigin="anonymous" integrity="sha384-G6BayltgLlFMEvLsM4lmzbpiNf3MSpWHT7nxAvPxqqvyk5vg+2kKUvI4J7jwZERG" as="fetch" type="application/wasm"></head>
 <body></body>
 </html>

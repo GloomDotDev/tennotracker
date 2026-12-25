@@ -80,7 +80,7 @@
 :root[data-mono] { --accent: #606060; filter: grayscale(1); }
 * { box-sizing: border-box; }
 html { background: var(--page); }
-body { margin: 0; min-height: 100vh; color: var(--ink); font: .9375rem/1.4 -apple-system, BlinkMacSystemFont, Inter, "Segoe UI", system-ui, sans-serif; }
+body { margin: 0; min-height: 100vh; color: var(--ink); font: .9375rem/1.4 Inter, system-ui, sans-serif; }
 main { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; max-width: 1180px; margin: 0 auto; padding: 12px 12px 16px; }
 h1, h2, h3 { margin: 0; }
 button, input, select { font: inherit; color: inherit; }
@@ -291,7 +291,7 @@ main { overflow-x: clip; }
   nav.open { padding-top: 10px; box-shadow: 0 0 0 100vmax rgb(0 0 0 / .55), var(--raised); animation: rise .2s ease-out; }
   nav.open .navgroup { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
   .navgroup h2 { grid-column: 1 / -1; padding: 2px 6px 0; }
-  .navgroup button { min-height: 58px; padding: 6px 10px; border-color: var(--line); }
+  .navgroup button { flex-direction: column; justify-content: center; gap: 2px; text-align: center; min-height: 58px; padding: 6px 10px; border-color: var(--line); }
   .dock { display: flex; flex: none; gap: 4px; position: sticky; bottom: -4px; margin: 0 -4px -4px; padding: 4px; background: var(--panel-a); border-radius: var(--card); touch-action: none; }
   .dock button { justify-content: center; flex: none; width: 44px; min-height: 40px; padding: 0; font-size: 1.35rem; line-height: 1; border-color: var(--line); }
   .dock .sheet { flex: 1; width: auto; min-width: 0; gap: 6px; position: relative; font-size: .9rem; font-weight: 700; }
@@ -333,6 +333,10 @@ main { overflow-x: clip; }
   .add .pick, .add > button { height: 36px; min-height: 36px; font-size: .8rem; }
   .add .choices button { height: 36px; }
   .version { margin-top: 0; padding-top: 10px; }
+  /* Counters, headings and the settings panel share the centre line. */
+  .summary > div, .navgroup h2, .panel h2, .panel p, h3 { text-align: center; }
+  .panel .row, .mono { justify-content: center; }
+  .colors { justify-items: center; }
 }
 /* Narrow phones have no room for both, so only the logo stays while the toggle is open. */
 @media (max-width: 385px) { .bar:has(.themes.open) .brand { font-size: 0; } }
