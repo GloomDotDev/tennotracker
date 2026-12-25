@@ -9,29 +9,55 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency: feed
 
 jobs:
-  update:
+  # Runs the third-party packages, so it gets no way to write to the repository.
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm ci --ignore-scripts
         working-directory: feed
       - run: curl -fsS --retry 3 --max-time 60 -o "$RUNNER_TEMP/world.json" https://raw.githubusercontent.com/calamity-inc/warframe-worldstate-history/senpai/worldState.json
-      - run: |
-          mkdir "$RUNNER_TEMP/out"
-          node feed/convert.mjs "$RUNNER_TEMP/world.json" "$RUNNER_TEMP/out/feed.json"
+      - run: node feed/convert.mjs "$RUNNER_TEMP/world.json" "$RUNNER_TEMP/feed.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: feed
+          path: ${{ runner.temp }}/feed.json
+          if-no-files-found: error
+          retention-days: 1
+
+  # Can write, so it runs no project or package code: it only takes the one finished file.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: feed
+          path: ${{ runner.temp }}/in
       # One commit, replaced each time, so the history does not grow.
       - env:
           TOKEN: ${{ github.token }}
         run: |
+          file="$RUNNER_TEMP/in/feed.json"
+          test -f "$file" && test ! -L "$file"
+          test "$(stat -c %s "$file")" -lt 2000000
+          jq -e '(.updated | type) == "string" and (.alerts | type) == "array"' "$file" > /dev/null
+          mkdir "$RUNNER_TEMP/out"
+          cp "$file" "$RUNNER_TEMP/out/feed.json"
           cd "$RUNNER_TEMP/out"
           git init -q -b feed
           git add feed.json

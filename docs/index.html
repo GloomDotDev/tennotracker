@@ -2,6 +2,7 @@
 <html lang="en" data-mono>
 <head>
   <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-nv/JJRHZoAdn5MXMkUtvcQkFUgZKqO+H+GqqaALlTik=' 'sha256-e0TsQ7kgIOuWxooQ81dcZkVEQQla+nS0aagAxHytFoc='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.warframestat.us https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Tenno Tracker</title>
   <link rel="stylesheet" href="./style-afd985dccd3e7a5e.css" integrity="sha384-8d49ZDIMYuena0eyMk7aNjhbpEx31b9C46PBZCRO5hPCOlfjyC2SsR0YhqfL7nwb"/>
@@ -10,14 +11,14 @@
   
   
 <script type="module">
-import init, * as bindings from './tennotracker-069bd9bf0561c7da.js';
+import init, * as bindings from './tennotracker-31c782d15c0212b3.js';
 
 window.wasmBindings = bindings;
 
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: './tennotracker-3a463eaa2ac1489a_bg.wasm' });
+    wasm = await init({ module_or_path: './tennotracker-9e10c80d6857f557_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -81,6 +82,6 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       phone.addEventListener("change", () => menu() && open(false));
     })();
   </script>
-<link rel="modulepreload" href="./tennotracker-069bd9bf0561c7da.js" crossorigin="anonymous" integrity="sha384-C/c9pB/OI2hp8WKErUl6DZ7xdw8EoR5voLL1x5SadezHgmZvJiQCO2pqG4YqznY7"><link rel="preload" href="./tennotracker-3a463eaa2ac1489a_bg.wasm" crossorigin="anonymous" integrity="sha384-G6BayltgLlFMEvLsM4lmzbpiNf3MSpWHT7nxAvPxqqvyk5vg+2kKUvI4J7jwZERG" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="./tennotracker-31c782d15c0212b3.js" crossorigin="anonymous" integrity="sha384-EwBhKl+yja23QQK9zdcnRSLmhYo578sdnLM4lcZSi4C8n5WjwXh9PGhcSjZDRqsu"><link rel="preload" href="./tennotracker-9e10c80d6857f557_bg.wasm" crossorigin="anonymous" integrity="sha384-eXPIYrzluPyZEd/9RTNszo0vf68uxXxykmiuN3eweFmpr3j9/GNpwe83j39Z785w" as="fetch" type="application/wasm"></head>
 <body></body>
 </html>

@@ -1,7 +1,7 @@
 //! Top-right controls (theme, settings) and the consistency summary.
 
 use crate::reset::*;
-use crate::{State, groups, stats, storage, tally};
+use crate::{STORAGE_KEY, State, groups, stats, storage, tally};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
@@ -41,6 +41,15 @@ impl Theme {
             Theme::Auto => !system_dark,
             Theme::Dark => false,
         }
+    }
+}
+
+/// Writes `state` to storage, reporting whether it fitted. A refused write leaves the old copy.
+fn can_save(state: &State) -> bool {
+    match (storage(), serde_json::to_string(state)) {
+        (Some(s), Ok(raw)) => s.set_item(STORAGE_KEY, &raw).is_ok(),
+        // With no storage at all, nothing is saved either way, so let the import through.
+        _ => true,
     }
 }
 
@@ -224,6 +233,10 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
                                     wasm_bindgen_futures::spawn_local(async move {
                                         let text = JsFuture::from(file.text()).await.ok().and_then(|t| t.as_string());
                                         match text.as_deref().and_then(parse_backup) {
+                                            // Save first: a file too big for the browser must not look imported.
+                                            Some(b) if !can_save(&b.state) => {
+                                                message.set("That file is too large for this browser to save. Nothing changed.");
+                                            }
                                             Some(b) => {
                                                 state.set(b.state);
                                                 theme.set(b.theme);
