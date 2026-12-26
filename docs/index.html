@@ -2,23 +2,23 @@
 <html lang="en" data-mono>
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-nv/JJRHZoAdn5MXMkUtvcQkFUgZKqO+H+GqqaALlTik=' 'sha256-e0TsQ7kgIOuWxooQ81dcZkVEQQla+nS0aagAxHytFoc='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.warframestat.us https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-NRnSdr8G+qcjfkp+i1GKq744tV1S7Uy63txasJboCoc=' 'sha256-e0TsQ7kgIOuWxooQ81dcZkVEQQla+nS0aagAxHytFoc='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.warframestat.us https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Tenno Tracker</title>
-  <link rel="stylesheet" href="./style-afd985dccd3e7a5e.css" integrity="sha384-8d49ZDIMYuena0eyMk7aNjhbpEx31b9C46PBZCRO5hPCOlfjyC2SsR0YhqfL7nwb"/>
+  <link rel="stylesheet" href="./style-7081b9ba8acded7c.css" integrity="sha384-puBEn7zwjqA4inuFZMrVzulxI627Fb++D+9l0PKzdlVhPk0q6iStXa3oOCnbO/l7"/>
   
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   
   
 <script type="module">
-import init, * as bindings from './tennotracker-31c782d15c0212b3.js';
+import init, * as bindings from './tennotracker-13d4d1d6ed982c4a.js';
 
 window.wasmBindings = bindings;
 
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: './tennotracker-9e10c80d6857f557_bg.wasm' });
+    wasm = await init({ module_or_path: './tennotracker-3510f53dfef3933d_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -82,6 +82,6 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       phone.addEventListener("change", () => menu() && open(false));
     })();
   </script>
-<link rel="modulepreload" href="./tennotracker-31c782d15c0212b3.js" crossorigin="anonymous" integrity="sha384-EwBhKl+yja23QQK9zdcnRSLmhYo578sdnLM4lcZSi4C8n5WjwXh9PGhcSjZDRqsu"><link rel="preload" href="./tennotracker-9e10c80d6857f557_bg.wasm" crossorigin="anonymous" integrity="sha384-eXPIYrzluPyZEd/9RTNszo0vf68uxXxykmiuN3eweFmpr3j9/GNpwe83j39Z785w" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="./tennotracker-13d4d1d6ed982c4a.js" crossorigin="anonymous" integrity="sha384-UNsfgFKhQ3qvjLpAka3P1nBQ38FePrNrkdF4vYvrlnQH++rjrYGlk1y5TK1xHulK"><link rel="preload" href="./tennotracker-3510f53dfef3933d_bg.wasm" crossorigin="anonymous" integrity="sha384-+KaRNQ5qFPeO4c95Om0V4MCmGnl/ObE/7GUDs/r6Z/eImiKpMB7rAud4GzwofWzf" as="fetch" type="application/wasm"></head>
 <body></body>
 </html>

@@ -76,7 +76,7 @@ fn parse_backup(text: &str) -> Option<Backup> {
 
 #[component]
 pub fn Summary(state: RwSignal<State>, now: RwSignal<i64>) -> impl IntoView {
-    let figures = move || {
+    let figures = Memo::new(move |_| {
         let n = now.get();
         state.with(|s| {
             let sum = stats::summary(&s.history, &crate::uncounted(s), n.div_euclid(MS_DAY));
@@ -90,19 +90,32 @@ pub fn Summary(state: RwSignal<State>, now: RwSignal<i64>) -> impl IntoView {
             let week = crate::period(crate::Reset::Weekly, n);
             let weekly = stats::average(&s.weeks, &crate::hidden_ids(s), week, 8);
             [
-                ("Current Streak", format!("{} {}", sum.streak, if sum.streak == 1 { "day" } else { "days" })),
-                ("Active Days", format!("{} of last 7", sum.active)),
-                ("Dailies Today", format!("{}%", (today.unwrap_or(0.0) * 100.0).round())),
-                ("Daily Average", sum.average.map_or("No data yet".into(), |a| format!("{a}%"))),
-                ("Weeklies This Week", format!("{}%", done * 100 / total.max(1))),
-                ("Weekly Average", weekly.map_or("No data yet".into(), |a| format!("{a}%"))),
+                format!("{} {}", sum.streak, if sum.streak == 1 { "day" } else { "days" }),
+                format!("{} of last 7", sum.active),
+                format!("{}%", (today.unwrap_or(0.0) * 100.0).round()),
+                sum.average.map_or("No data yet".into(), |a| format!("{a}%")),
+                format!("{}%", done * 100 / total.max(1)),
+                weekly.map_or("No data yet".into(), |a| format!("{a}%")),
             ]
         })
-    };
+    });
+    let trends = RwSignal::new(false);
+    // Which history the box shows. Streak and active days are counted from the dailies.
+    let weekly = RwSignal::new(false);
+    // The tiles are built once, so that the clock ticking does not take focus off them.
+    let tiles = ["Current Streak", "Active Days", "Dailies Today", "Daily Average", "Weeklies This Week", "Weekly Average"];
     view! {
         <dl class="summary" aria-label="Your consistency">
-            {move || figures().into_iter().map(|(k, v)| view! { <div><dt>{k}</dt><dd>{v}</dd></div> }).collect_view()}
+            {tiles.into_iter().enumerate().map(|(n, name)| view! {
+                <div role="button" tabindex="0" aria-haspopup="dialog" title="Show trends"
+                    on:click=move |_| { weekly.set(name.starts_with("Week")); trends.set(true); }
+                    on:keydown=move |ev| if ev.key() == "Enter" || ev.key() == " " { ev.prevent_default(); weekly.set(name.starts_with("Week")); trends.set(true); }>
+                    <dt>{name}</dt>
+                    <dd>{move || figures.with(|f| f[n].clone())}</dd>
+                </div>
+            }).collect_view()}
         </dl>
+        <crate::heat::Heatmap state now open=trends weekly />
     }
 }
 
