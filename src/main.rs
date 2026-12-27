@@ -1034,7 +1034,12 @@ fn nav_link(
             <span class="title">{title}<small>{move || if title == ROTATING { "Every 4 days".to_string() } else { short_timer(r, now.get()) }}</small></span>
             <span class="left">{move || {
                 let (d, t) = counts.get();
-                if t > 0 && d == t { "✓".to_string() } else { format!("{} left", t - d) }
+                match (t > 0 && d == t, r) {
+                    (true, _) => "✓".to_string(),
+                    // Baro is a visit to make rather than a tally: his entry shows only the countdown until ticked.
+                    (false, Reset::Baro) => String::new(),
+                    (false, _) => format!("{} left", t - d),
+                }
             }}</span>
         </button>
     }

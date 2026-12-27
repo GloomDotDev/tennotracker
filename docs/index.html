@@ -2,7 +2,7 @@
 <html lang="en" data-mono>
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-ixo7kF3duKxhbj0aMKr/GQqxIXQN7S9SaTIdyFNTNtA=' 'sha256-NqXCH/yCHQ4fEk5Z+vy7uOGRCUkb/H3QwOJO8kmCw6s=' 'sha256-frR1LCWtoQbr+fkWDTZ3Eu0ByjMhDO8SiS7Y0eYPKCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.warframestat.us https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-ixo7kF3duKxhbj0aMKr/GQqxIXQN7S9SaTIdyFNTNtA=' 'sha256-865igJDy3SRNCjDg3LzElj5xJYL6T4bPPeUFhu7v+II=' 'sha256-frR1LCWtoQbr+fkWDTZ3Eu0ByjMhDO8SiS7Y0eYPKCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.warframestat.us https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Tenno Tracker</title>
   <script>
@@ -38,7 +38,7 @@ window.wasmBindings = bindings;
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: './tennotracker-57fc5d683ea01582_bg.wasm' });
+    wasm = await init({ module_or_path: './tennotracker-886652cfe440f433_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -223,6 +223,6 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       watch.observe(document.documentElement, { subtree: true, attributeFilter: ["style"], attributeOldValue: true });
     })();
   </script>
-<link rel="modulepreload" href="./tennotracker-e2295e83b93ca3fe.js" crossorigin="anonymous" integrity="sha384-lOOjC1m+MDcjdYDUbT1DGzodfRPg/tVwGn5tGAyV6Bt8N0B14vwkqplAYhOuBXYj"><link rel="preload" href="./tennotracker-57fc5d683ea01582_bg.wasm" crossorigin="anonymous" integrity="sha384-q6m6bAEFOwRQfxAHqWO996AMn+pChUB52fyq3tTjfmUG5G21mOvpZNOjWNHQoqoH" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="./tennotracker-e2295e83b93ca3fe.js" crossorigin="anonymous" integrity="sha384-lOOjC1m+MDcjdYDUbT1DGzodfRPg/tVwGn5tGAyV6Bt8N0B14vwkqplAYhOuBXYj"><link rel="preload" href="./tennotracker-886652cfe440f433_bg.wasm" crossorigin="anonymous" integrity="sha384-2sPmT5iOoUTKR9qal99wVHe7cq0/SaDKutQoE4H0v4cR2gUjZlBGTCpe5Bgq46KQ" as="fetch" type="application/wasm"></head>
 <body></body>
 </html>
