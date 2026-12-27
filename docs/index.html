@@ -2,7 +2,7 @@
 <html lang="en" data-mono>
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-ixo7kF3duKxhbj0aMKr/GQqxIXQN7S9SaTIdyFNTNtA=' 'sha256-XMJ+MQ0hCOSCcLJtCgCb5YyzLGnawrG5MhKOUCAgvww=' 'sha256-frR1LCWtoQbr+fkWDTZ3Eu0ByjMhDO8SiS7Y0eYPKCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.warframestat.us https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-ixo7kF3duKxhbj0aMKr/GQqxIXQN7S9SaTIdyFNTNtA=' 'sha256-NqXCH/yCHQ4fEk5Z+vy7uOGRCUkb/H3QwOJO8kmCw6s=' 'sha256-frR1LCWtoQbr+fkWDTZ3Eu0ByjMhDO8SiS7Y0eYPKCM='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.warframestat.us https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Tenno Tracker</title>
   <script>
@@ -25,20 +25,20 @@
       } catch {}
     })();
   </script>
-  <link rel="stylesheet" href="./style-2a7675aec9ea32ad.css" integrity="sha384-06fP0p4MpSr4ZFhAT5Lw+ALf7Us3e1kivVdLr7gQsV4qzr2tt4BqK5ItItXePBiP"/>
+  <link rel="stylesheet" href="./style-49674fa7b464a7ba.css" integrity="sha384-jcY8AhKMqYy4qxOQgyOJs0Q2QoDGRfVwKwYC8I2QxfML0sB85uG9XQ5K8rKWnXLw"/>
   
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   
   
 <script type="module">
-import init, * as bindings from './tennotracker-9e3e09eacdde55b1.js';
+import init, * as bindings from './tennotracker-e2295e83b93ca3fe.js';
 
 window.wasmBindings = bindings;
 
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: './tennotracker-ffb8fad06f87eef2_bg.wasm' });
+    wasm = await init({ module_or_path: './tennotracker-57fc5d683ea01582_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -223,6 +223,6 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       watch.observe(document.documentElement, { subtree: true, attributeFilter: ["style"], attributeOldValue: true });
     })();
   </script>
-<link rel="modulepreload" href="./tennotracker-9e3e09eacdde55b1.js" crossorigin="anonymous" integrity="sha384-CoSGpx9CEO3k8gAnJGH67J5PGIGqJozkE3YO4v8/UFy9fuLTpbZAjM/5xI4mrzM2"><link rel="preload" href="./tennotracker-ffb8fad06f87eef2_bg.wasm" crossorigin="anonymous" integrity="sha384-n1G0DBtLuOoZF2Ru+4tuuQzjds6SwTy0WBcYNN5I+o4omIFIyvnbLGifZFH0+h9N" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="./tennotracker-e2295e83b93ca3fe.js" crossorigin="anonymous" integrity="sha384-lOOjC1m+MDcjdYDUbT1DGzodfRPg/tVwGn5tGAyV6Bt8N0B14vwkqplAYhOuBXYj"><link rel="preload" href="./tennotracker-57fc5d683ea01582_bg.wasm" crossorigin="anonymous" integrity="sha384-q6m6bAEFOwRQfxAHqWO996AMn+pChUB52fyq3tTjfmUG5G21mOvpZNOjWNHQoqoH" as="fetch" type="application/wasm"></head>
 <body></body>
 </html>
