@@ -1,7 +1,7 @@
 //! Heatmaps of the daily and weekly history, opened from the counters at the top.
 
 use crate::reset::{MS_DAY, Reset, period};
-use crate::{State, hidden_ids, stats, uncounted};
+use crate::{State, hidden_ids, stats};
 use leptos::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -92,7 +92,7 @@ fn level(show: Show, (done, total): (usize, usize), most: usize) -> usize {
 
 /// The past month, oldest first. The calendar places the first one under its weekday.
 fn days(s: &State, today: i64) -> Vec<Cell> {
-    let hidden = uncounted(s);
+    let hidden = hidden_ids(s);
     (today - PAST + 1..=today)
         .map(|day| Cell { day, tally: tally(&s.history, &hidden, day, today), future: false })
         .collect()

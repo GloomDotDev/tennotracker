@@ -135,11 +135,12 @@ dd { margin: 0; font-size: 1rem; font-weight: 700; font-variant-numeric: tabular
 .controls { position: relative; display: flex; gap: 8px; margin-left: auto; }
 .themes, .icon { height: var(--control); background: var(--face); border: 1px solid var(--rim); border-radius: var(--radius); box-shadow: var(--raised); }
 .icon { width: var(--control); padding: 0; font-size: 1.05rem; background: var(--panel-a); color: var(--ink); }
-.themes { display: flex; padding: 2px; }
-.themes button { max-width: 56px; padding: 0 10px; overflow: hidden; white-space: nowrap; background: none; border: 0; border-radius: 11px; font-size: .85rem; font-weight: 600;
+.themes { display: flex; }
+.themes button { max-width: 56px; padding: 0 10px; overflow: hidden; white-space: nowrap; background: none; border: 0; border-radius: calc(var(--radius) - 1px); font-size: .85rem; font-weight: 600;
   transition: max-width .45s cubic-bezier(.4, 0, .2, 1), min-width .45s cubic-bezier(.4, 0, .2, 1), padding .45s cubic-bezier(.4, 0, .2, 1), opacity .35s ease, visibility .45s; }
 .themes button[aria-pressed="true"] { background: var(--accent); color: #fff; }
-.themes:not(.open) button[aria-pressed="false"] { max-width: 0; min-width: 0; padding: 0; opacity: 0; visibility: hidden; }
+.themes:not(.open) button[aria-pressed="false"] { width: 0; max-width: 0; min-width: 0; margin: 0; padding: 0; opacity: 0; visibility: hidden; }
+.themes button { margin: 0; }
 
 /* Settings */
 .panel { position: absolute; right: 0; top: 44px; z-index: 10; width: min(360px, calc(100vw - 32px)); max-height: 75vh; overflow-y: auto; padding: 12px;
@@ -197,6 +198,10 @@ li { position: relative; display: flex; align-items: center; max-width: 100%; pa
 li.sub { margin-left: 24px; max-width: calc(100% - 24px); }
 li.sub label { min-height: 32px; padding-block: 3px; }
 li.sub .name { font-size: .85rem; }
+/* Tau incursions hang from the task above by an elbow, close under it. */
+li.sub.tied { margin-top: -11px; }
+li.sub.tied::before { content: ""; position: absolute; left: -14px; top: -7px; width: 13px; height: calc(50% + 7px); margin: 0; background: none;
+  border-left: 2px solid var(--soft); border-bottom: 2px solid var(--soft); border-bottom-left-radius: 9px; }
 li.done { background: var(--well); }
 li.faded, nav button.faded { opacity: .45; }
 li.locked { opacity: .45; filter: grayscale(1); }
@@ -248,9 +253,21 @@ nav button.news .left { padding: 1px 7px; border-radius: 99px; background: var(-
 /* Fading a ticked task before it moves to Completed */
 li.leaving { animation: leave 5s ease-in forwards; }
 @keyframes leave { to { opacity: 0; } }
+/* A ticked tau task waits, in case it is unticked, then slides into the one above and fades there. */
+@keyframes merge {
+  0%, 62% { opacity: 1; translate: 0 0; scale: 1; animation-timing-function: cubic-bezier(.5, 0, .3, 1); }
+  100% { opacity: 0; translate: -24px calc(-100% - 6px); scale: .96; } }
+/* The margins move rather than the row alone, so the rows below glide up with it. */
+li.risen { animation: swoop .7s cubic-bezier(.3, 1.2, .4, 1); }
+@keyframes swoop { from { margin-top: var(--step, 48px); margin-left: 24px; } }
+/* A row already fading carries on fading while it moves; naming its fade again keeps it from starting over. */
+li.leaving.risen { animation: leave 5s ease-in forwards, swoop .7s cubic-bezier(.3, 1.2, .4, 1); }
+li.merging.leaving { animation: merge 5s forwards; }
 
 /* Light mode: larger, heavier small print and quieter stars behind it. */
-:root[data-theme="light"] .sky i { display: none; }
+/* Small dark specks without a glow, quiet enough to leave the text easy to read. */
+:root[data-theme="light"] .sky i { box-shadow: none; animation-name: speck; }
+@keyframes speck { 0%, 100% { opacity: .08; } 50% { opacity: .6; } }
 :root[data-theme="light"] .title small { font-size: .76rem; font-weight: 500; }
 :root[data-theme="light"] .left { font-size: .8rem; }
 :root[data-theme="light"] dt { font-size: .74rem; }
@@ -320,6 +337,33 @@ button.cell:hover { border-color: var(--ink); }
 .key .cell { width: 13px; height: 13px; border-radius: 4px; }
 .trends p { margin: 8px 0 0; min-height: 2.8em; text-align: center; font-size: .8rem; color: var(--mute); }
 
+/* The pledge choice: a row across the top of Daily Standing. */
+.pledge { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--rim); border-radius: var(--card); }
+.pledge p { margin: 0; font-size: .85rem; font-weight: 600; color: var(--page-mute); }
+.choose { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.choose { margin-top: 8px; }
+.pledge button { min-height: 34px; padding: 0 12px; }
+.pledge button[aria-pressed="true"] { background: var(--ink); color: var(--page); }
+.pledge .go { margin-left: auto; }
+.pledge button:disabled { opacity: .4; cursor: default; }
+.change { display: block; margin: 0 0 10px; min-height: 30px; padding: 0 10px; font-size: .8rem; }
+.decide { display: contents; }
+/* The first choice is the whole of the section, so it gets room. */
+.pledge.setup { max-width: 760px; padding: 26px 20px 20px; text-align: center; }
+.pledge.setup h3 { margin: 0 0 6px; font-size: 1.6rem; letter-spacing: -.02em; }
+.pledge.setup .choose { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
+.pledge.setup .choose > button { justify-content: center; min-height: 58px; padding: 6px 10px; font-size: 1rem; text-align: center; }
+.pledge.setup .decide { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; grid-column: 1 / -1; margin-top: 8px; }
+.pledge.setup .decide button { justify-content: center; min-height: 44px; min-width: 150px; margin: 0; }
+.pledge .quiet { background: transparent; box-shadow: none; color: var(--page-mute); }
+/* Trading one pledged syndicate for another, inside its row. */
+li.swapping { flex-wrap: wrap; z-index: 2; }
+.swap { flex-basis: 100%; padding: 6px 10px 10px; border-top: 1px solid var(--line); }
+.swap p { margin: 0; font-size: .8rem; font-weight: 600; color: var(--mute); }
+.swap button { min-height: 34px; padding: 0 12px; }
+.swap button:disabled { opacity: .35; cursor: default; }
+.swap .go { margin-left: auto; }
+
 .brand, .dock { display: none; }
 @keyframes rise { from { translate: 0 24px; opacity: .4; } }
 
@@ -328,6 +372,9 @@ button.cell:hover { border-color: var(--ink); }
   main { padding: max(10px, env(safe-area-inset-top)) 10px calc(70px + env(safe-area-inset-bottom)); }
   .layout { display: flex; flex-direction: column; flex: 1; align-items: stretch; }
   .content { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+  /* While one section swipes out and the next in, nothing makes the page scroll sideways. */
+  main { overflow-x: clip; }
+  .ghost { position: fixed; inset: 0; z-index: 5; pointer-events: none; }
 
   /* Collapsed: one row with the current section between two arrows. Open: every section in two columns above it. */
   nav { position: fixed; z-index: 20; left: 8px; right: 8px; bottom: calc(10px + env(safe-area-inset-bottom)); margin: 0; padding: 4px; gap: 6px; max-height: 76vh; max-height: 76dvh; overflow-y: auto; overscroll-behavior: contain; }
@@ -336,14 +383,18 @@ button.cell:hover { border-color: var(--ink); }
   nav.open .navgroup { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
   .navgroup h2 { grid-column: 1 / -1; padding: 2px 6px 0; }
   .navgroup button { flex-direction: column; justify-content: center; gap: 2px; text-align: center; min-height: 58px; padding: 6px 10px; border-color: var(--line); }
-  .dock { display: flex; flex: none; gap: 4px; position: sticky; bottom: -4px; margin: 0 -4px -4px; padding: 4px; background: var(--panel-a); border-radius: var(--card); touch-action: none; }
+  .dock { display: flex; flex: none; gap: 4px; position: sticky; bottom: -4px; margin: -4px; padding: 4px; background: var(--panel-a); border-radius: var(--card); touch-action: none; }
   .dock button { justify-content: center; flex: none; width: 44px; min-height: 40px; padding: 0; font-size: 1.35rem; line-height: 1; border-color: var(--line); }
-  .dock .sheet { flex: 1; width: auto; min-width: 0; gap: 6px; position: relative; font-size: .9rem; font-weight: 700; }
-  .dock .now { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dock .hint { font-size: 0; color: var(--mute); }
-  .dock .hint::after { content: "▴"; font-size: .75rem; }
-  nav.open .dock .hint::after { content: "▾"; }
-  .dock .sheet.news::before { content: ""; position: absolute; top: 7px; right: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--ink); }
+  /* Equal room on both sides, so the name sits dead centre; the arrow and the alert dot use it. */
+  .dock .sheet { flex: 1; width: auto; min-width: 0; position: relative; padding: 0 38px; text-align: center; font-size: .9rem; font-weight: 700; }
+  .dock .now { max-width: 100%; line-height: 1.15; text-wrap: balance; overflow-wrap: anywhere; }
+  /* A small round button like the ones on each task: up to open the menu, turning over to close it. */
+  .dock .hint { position: absolute; top: 50%; right: 6px; translate: 0 -50%; width: 28px; height: 28px; border-radius: 50%; font-size: 0; transition: rotate .3s ease;
+    background: var(--face); border: 1px solid var(--rim); box-shadow: inset 0 1px 0 var(--hi); }
+  .dock .hint::after { content: ""; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -2.4px 0 0 -4px; border-top: 2px solid var(--ink); border-left: 2px solid var(--ink); rotate: 45deg; }
+  nav.open .dock .hint { rotate: 180deg; }
+  nav.open .dock { margin-top: 0; }
+  .dock .sheet.news::before { content: ""; position: absolute; top: 50%; left: 14px; translate: 0 -50%; width: 8px; height: 8px; border-radius: 50%; background: var(--ink); }
 
   .bar { align-items: center; gap: 10px; margin-bottom: 14px; }
   /* The name gives up room to the open theme toggle, so the page below never moves. */
@@ -354,14 +405,15 @@ button.cell:hover { border-color: var(--ink); }
   .themes.open button, .themes button[aria-pressed="true"] { min-width: 40px; }
   .themes:not(.open) button[aria-pressed="false"] { min-width: 0; }
   .summary { order: 2; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: 100%; }
-  .summary > div { display: flex; flex-direction: column; justify-content: space-between; padding: 4px 8px 5px; }
-  dt, :root[data-theme="light"] dt { font-size: .66rem; line-height: 1.25; }
+  .summary > div { display: flex; flex-direction: column; justify-content: space-between; padding: 4px 2px 5px; }
+  dt, :root[data-theme="light"] dt { font-size: clamp(.56rem, 2.75vw, .66rem); line-height: 1.25; white-space: nowrap; }
   dd { font-size: .9rem; }
 
   .boardhead h2 { font-size: 1.9rem; }
   ul { justify-items: stretch; }
   li label { flex: 1; min-height: 48px; }
   li.sub label { min-height: 44px; }
+  li.risen { --step: 56px; }
   input[type="checkbox"] { width: 24px; height: 24px; }
   .tick { width: 40px; height: 40px; }
   .ticks { gap: 6px; }
@@ -370,7 +422,7 @@ button.cell:hover { border-color: var(--ink); }
   /* Section title, countdown and the add-a-task form sit in the middle; the form hugs the bottom. */
   .titleline { flex-direction: column; gap: 8px; text-align: center; }
   .boardhead p { justify-content: center; }
-  .boardhead .empty, .board .empty { text-align: center; }
+  .boardhead .empty, .board .empty, .ghost .empty { text-align: center; }
   .tools { justify-content: center; margin-top: auto; padding-top: 16px; }
   .add { justify-content: center; align-self: center; width: 100%; max-width: 300px; gap: 6px; margin-top: 8px; }
   .add input { height: 38px; min-height: 38px; flex: 1 1 100%; min-width: 0; font-size: 16px; text-align: center; }
@@ -380,7 +432,16 @@ button.cell:hover { border-color: var(--ink); }
   /* Counters, headings and the settings panel share the centre line. */
   .summary > div, .navgroup h2, .panel h2, .panel p, h3 { text-align: center; }
   .panel .row, .mono { justify-content: center; }
+  /* The two switches share a left edge, centred together. */
+  .effects { display: grid; justify-content: center; }
+  .effects .mono { justify-content: flex-start; }
   .colors { justify-items: center; }
+  .pledge { text-align: center; }
+  .choose { justify-content: center; }
+  .change { margin-inline: auto; }
+  .pledge .go, .swap .go { margin-left: 0; }
+  .pledge.setup .decide button { flex: 1 1 100%; }
+  .swap { text-align: center; }
   .shade { padding: 8px; }
   .trends { padding: 12px 10px; }
   .days, .weeks { gap: 4px; }
@@ -388,4 +449,21 @@ button.cell:hover { border-color: var(--ink); }
 }
 /* Narrow phones have no room for both, so only the logo stays while the toggle is open. */
 @media (max-width: 385px) { .bar:has(.themes.open) .brand { font-size: 0; } }
-@media (prefers-reduced-motion: reduce) { .check.busy .spin, .feed.busy { animation: none; } .themes button, li, .panel, .panel.open { transition: none; } nav.open { animation: none; } li.fizzle, li.fizzle label, li.slide { animation: none; opacity: .55; } .sky i { animation: none; opacity: .7; } }
+@media (prefers-reduced-motion: reduce) { .check.busy .spin, .feed.busy { animation: none; } .themes button, li, .panel, .panel.open { transition: none; } nav.open { animation: none; } .dock .hint { transition: none !important; } li.fizzle, li.fizzle label, li.slide { animation: none; opacity: .55; } li.risen { animation: none; } li.merging.leaving { animation-name: leave; } li.leaving.risen { animation: leave 5s ease-in forwards; } .sky i { animation: none; opacity: .7; } :root[data-theme="light"] .sky i { animation: none; opacity: .4; } }
+
+/* A vendor's own countdown, set off as a pill so it reads as a timer. */
+li .until { flex: none; padding: 1px 8px; border: 1px solid var(--rim); border-radius: 99px; font-size: .75rem; font-weight: 600; color: var(--ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* Settings > Effects. With animations off, rows waiting to be hidden or skipped are dimmed instead. */
+:root[data-nostars] .sky i { display: none; }
+:root[data-still] *, :root[data-still] *::before, :root[data-still] *::after { animation: none !important; transition: none !important; }
+:root[data-still] li.fizzle, :root[data-still] li.slide { opacity: .55; }
+:root[data-still] .sky i { opacity: .7; }
+:root[data-still][data-theme="light"] .sky i { opacity: .4; }
+
+/* The narrowest phones: a smaller label and arrow, so that section names are not cut short. */
+@media (max-width: 360px) {
+  .dock .sheet { padding: 0 32px; font-size: .8rem; }
+  .dock .hint { right: 5px; width: 24px; height: 24px; }
+}
+.panel .colors + h2 { margin-top: 12px; }

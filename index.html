@@ -10,12 +10,15 @@
   <link data-trunk rel="copy-dir" href="assets/fonts" />
   <link data-trunk rel="rust" data-wasm-opt="z" />
   <script>
+    // Animations are left out when the device asks for less motion, or they are switched off in Settings.
+    const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.hasAttribute("data-still");
     // A slight press on whatever was clicked. Small controls dip a little further than big ones.
     // It uses `scale`, so it sits on top of any movement the element already has.
     addEventListener("click", (e) => {
-      if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      if (still()) return;
       const hit = e.target.closest?.("button, a.act, label, input, .wheel, .summary > div");
-      if (!hit || hit.disabled || hit.closest("li.locked")) return;
+      // The theme toggle is left alone: shrunk inside its own box, it looks squashed.
+      if (!hit || hit.disabled || hit.closest("li.locked, .themes")) return;
       const press = (el, depth) => el.animate(
         [{ scale: 1 }, { scale: 1 - depth, offset: .4 }, { scale: 1 }],
         { duration: 180, easing: "ease-out" });
@@ -33,6 +36,59 @@
         menu().querySelector(".sheet").setAttribute("aria-expanded", on);
         if (on) menu().scrollTop = menu().scrollHeight;
       };
+      // Changing section on a phone with an arrow: the old page slides out as the new one slides in beside it.
+      // Everything under the counters moves together, so the two pages never cross.
+      let way = 0;
+      const pieces = () => [...document.querySelectorAll(".board, .content > .tools, .content > .add, main > .version")];
+      const swipe = (to) => {
+        const dir = way;
+        way = 0;
+        if (to.classList.contains("active") || still()) return;
+        document.querySelector(".ghost")?.remove();
+        const parts = pieces();
+        parts.forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
+        // Picked from the open menu rather than stepped to with an arrow: the new page pops into view.
+        if (!dir) {
+          const origin = { transformOrigin: "50% 80px" };
+          requestAnimationFrame(() => document.querySelector(".board").animate(
+            [{ scale: .9, opacity: 0, ...origin }, { scale: 1, opacity: 1, ...origin }],
+            { duration: 260, easing: "cubic-bezier(.3, 1.35, .5, 1)" }));
+          return;
+        }
+        // A still copy of the page being left, each piece held where it was on screen.
+        const ghost = document.createElement("div");
+        ghost.className = "ghost";
+        ghost.inert = true;
+        ghost.setAttribute("aria-hidden", "true");
+        let top = null;
+        for (const el of parts) {
+          const at = el.getBoundingClientRect();
+          const copy = el.cloneNode(true);
+          if (el.matches(".board")) { copy.className = "page"; top = at.top; }
+          // Rows part-way through an animation keep that look in the copy rather than starting over.
+          const was = [...el.querySelectorAll("*")], now = copy.querySelectorAll("*");
+          el.getAnimations({ subtree: true }).forEach((a) => {
+            const i = was.indexOf(a.effect.target);
+            if (i < 0 || a.effect.pseudoElement) return;
+            const look = getComputedStyle(was[i]);
+            Object.assign(now[i].style, { animation: "none", opacity: look.opacity, filter: look.filter,
+              translate: look.translate, scale: look.scale, margin: look.margin });
+          });
+          Object.assign(copy.style, { position: "absolute", margin: "0", top: at.top + "px", left: at.left + "px", width: at.width + "px" });
+          ghost.append(copy);
+        }
+        document.querySelector("main").append(ghost);
+        const timing = { duration: 340, easing: "cubic-bezier(.22, .8, .24, 1)" };
+        const off = dir * innerWidth;
+        requestAnimationFrame(() => {
+          // Keep the copy from running over the counters when the page was scrolled down.
+          const now = document.querySelector(".board").getBoundingClientRect().top;
+          ghost.style.clipPath = `inset(${Math.max(0, now)}px -100vw -100vh)`;
+          pieces().filter((el) => !ghost.contains(el)).forEach((el) => el.animate([{ translate: `${off}px 0` }, { translate: "0 0" }], timing));
+          ghost.animate([{ translate: "0 0" }, { translate: `${-off}px 0` }], { ...timing, fill: "forwards" })
+            .finished.finally(() => ghost.remove());
+        });
+      };
       addEventListener("click", (e) => {
         if (!phone.matches || !menu()) return;
         // A tap outside the open menu only closes it, so nothing underneath gets ticked by accident.
@@ -45,8 +101,13 @@
         else if (step) {
           const all = [...menu().querySelectorAll(".navgroup button")];
           const at = all.findIndex((b) => b.classList.contains("active"));
+          way = Number(step.dataset.step);
           all[(Math.max(at, 0) + Number(step.dataset.step) + all.length) % all.length]?.click();
-        } else if (e.target.closest(".navgroup button")) { open(false); scrollTo(0, 0); }
+        } else if (e.target.closest(".navgroup button")) {
+          swipe(e.target.closest(".navgroup button"));
+          open(false);
+          scrollTo(0, 0);
+        }
       }, true);
       addEventListener("keydown", (e) => { if (e.key === "Escape" && menu()?.classList.contains("open")) open(false); });
       let from = null;

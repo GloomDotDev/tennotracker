@@ -18,7 +18,7 @@ pub struct Group {
 }
 
 /// The six syndicates a player can pledge to (and spending their standing), listed apart within Daily Standing.
-pub const PLEDGE: [&str; 7] = ["st-meridian", "st-hexis", "st-suda", "st-perrin", "st-veil", "st-loka", "st-spend"];
+pub const PLEDGE: [&str; 6] = ["st-meridian", "st-hexis", "st-suda", "st-perrin", "st-veil", "st-loka"];
 
 pub const GROUPS: &[Group] = &[
     Group {
@@ -56,7 +56,6 @@ pub const GROUPS: &[Group] = &[
             ("st-perrin", "The Perrin Sequence"),
             ("st-veil", "Red Veil"),
             ("st-loka", "New Loka"),
-            ("st-spend", "Spend Maxed Standing"),
             ("st-ostron", "Ostron"),
             ("st-simaris", "Cephalon Simaris"),
             ("st-solaris", "Solaris United"),

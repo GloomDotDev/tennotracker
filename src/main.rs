@@ -1,5 +1,6 @@
 mod alerts;
 mod heat;
+mod pledge;
 mod live;
 mod menu;
 mod reset;
@@ -34,6 +35,16 @@ struct State {
     weeks: BTreeMap<i64, stats::Day>,
     /// Chosen highlight as (hue in degrees, chroma in thousandths). `None` is the default.
     accent: Option<(u16, u16)>,
+    /// The syndicates pledged to, at most two. Empty until chosen.
+    pledged: BTreeSet<String>,
+    /// Set once history from before the pledge choice has been cleared of syndicates.
+    pledges_upgraded: bool,
+    /// The first-time pledge menu was put off with "Not Pledged Yet".
+    pledge_later: bool,
+    /// The star background turned off.
+    stars_off: bool,
+    /// Interface animations turned off.
+    still: bool,
     /// Colour turned on. Off, the default, is pure black and white; the chosen colour is kept for later.
     tinted: bool,
     /// Alerts already looked at, by the feed's id.
@@ -65,6 +76,8 @@ fn skip_label(r: Reset) -> &'static str {
 
 /// Shown in settings and at the foot of the page; the number comes from Cargo.toml.
 const VERSION: &str = concat!("Version ", env!("CARGO_PKG_VERSION"));
+
+const SWAP_ICON: &str = r#"<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5h11M10.5 2.5l3 3-3 3M13.5 10.5h-11M5.5 7.5l-3 3 3 3"/></svg>"#;
 
 const SKIP_ICON: &str = r#"<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2 3.5 8 8 2 12.5zM8 3.5 14 8 8 12.5z"/></svg>"#;
 
@@ -128,6 +141,9 @@ fn is_skipped(s: &State, i: &Item, now: i64) -> bool {
 
 /// A section is hidden when asked for, or once every task in it is.
 fn section_off(s: &State, g: &View_) -> bool {
+    if g.title == "Daily Standing" {
+        return false;
+    }
     s.hidden_sections.contains(&key(g)) || (!g.items.is_empty() && g.items.iter().all(|i| s.hidden.contains(&i.id)))
 }
 
@@ -140,16 +156,11 @@ fn hidden_ids(s: &State) -> BTreeSet<String> {
     out
 }
 
-/// Tasks left out of the streak, active days and daily completion: anything out of sight,
-/// and standing with the six pledge syndicates.
-fn uncounted(s: &State) -> BTreeSet<String> {
-    let mut out = hidden_ids(s);
-    // The seventh entry of that list, spending maxed standing, still counts.
-    out.extend(PLEDGE.iter().filter(|&&id| id != "st-spend").map(|id| id.to_string()));
-    out
-}
-
 fn toggle_section(s: &mut State, g: &View_) {
+    // Daily Standing holds the pledged syndicates, so it cannot be hidden as a whole.
+    if g.title == "Daily Standing" {
+        return;
+    }
     if section_off(s, g) {
         s.hidden_sections.remove(&key(g));
         // With every task hidden the section would stay away, so bring the tasks back too.
@@ -168,7 +179,7 @@ fn skipped(s: &State, now: i64) -> Vec<View_> {
     let hidden = hidden_ids(s);
     let mut out = groups(s);
     for g in &mut out {
-        g.items.retain(|i| !hidden.contains(&i.id) && is_skipped(s, i, now));
+        g.items.retain(|i| !hidden.contains(&i.id) && !pledge::unpledged(s, &i.id) && is_skipped(s, i, now));
     }
     out.retain(|g| !g.items.is_empty());
     out
@@ -180,7 +191,7 @@ fn completed(s: &State, leaving: &BTreeMap<String, i64>, now: i64) -> Vec<View_>
     let mut out = groups(s);
     for g in &mut out {
         g.items.retain(|i| {
-            !hidden.contains(&i.id) && !leaving.contains_key(&i.id) && s.done.get(&i.id) == Some(&period(i.reset, now))
+            !hidden.contains(&i.id) && !pledge::unpledged(s, &i.id) && !leaving.contains_key(&i.id) && s.done.get(&i.id) == Some(&period(i.reset, now))
         });
     }
     out.retain(|g| !g.items.is_empty());
@@ -239,11 +250,20 @@ fn storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok().flatten()
 }
 
+/// A save with nothing in it, and nothing left to upgrade.
+fn fresh() -> State {
+    State { pledges_upgraded: true, ..State::default() }
+}
+
 fn load() -> State {
     storage()
         .and_then(|s| s.get_item(STORAGE_KEY).ok().flatten())
         .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
+        .map(|mut s| {
+            pledge::upgrade(&mut s);
+            s
+        })
+        .unwrap_or_else(fresh)
 }
 
 fn key(g: &View_) -> String {
@@ -253,7 +273,7 @@ fn key(g: &View_) -> String {
 /// (done, total) over the tasks of a group that are neither hidden nor skipped.
 fn tally(g: &View_, s: &State, now: i64) -> (usize, usize) {
     let off = s.hidden_sections.contains(&key(g));
-    let shown = g.items.iter().filter(|i| !off && !s.hidden.contains(&i.id) && !is_skipped(s, i, now));
+    let shown = g.items.iter().filter(|i| !off && !s.hidden.contains(&i.id) && !pledge::unpledged(s, &i.id) && !is_skipped(s, i, now));
     shown.fold((0, 0), |(d, t), i| (d + (s.done.get(&i.id) == Some(&period(i.reset, now))) as usize, t + 1))
 }
 
@@ -354,6 +374,8 @@ fn App() -> impl IntoView {
     let now = RwSignal::new(now_ms());
     let show_hidden = RwSignal::new(false);
     provide_context(Pending(RwSignal::new(BTreeMap::new())));
+    let swapping = pledge::Swapping(RwSignal::new(None));
+    provide_context(swapping);
     let leaving: Leaving = RwSignal::new(BTreeMap::new());
     let theme = RwSignal::new(menu::Theme::parse(
         storage().and_then(|s| s.get_item(menu::THEME_KEY).ok().flatten()).as_deref(),
@@ -378,6 +400,13 @@ fn App() -> impl IntoView {
         }
     });
     Effect::new(move |_| {
+        let (stars_off, still) = state.with(|s| (s.stars_off, s.still));
+        if let Some(root) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element()) {
+            let _ = root.toggle_attribute_with_force("data-nostars", stars_off);
+            let _ = root.toggle_attribute_with_force("data-still", still);
+        }
+    });
+    Effect::new(move |_| {
         let (accent, mono) = state.with(|s| (s.accent, !s.tinted));
         if let Some(root) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element()) {
             let _ = if mono { root.set_attribute("data-mono", "") } else { root.remove_attribute("data-mono") };
@@ -396,6 +425,11 @@ fn App() -> impl IntoView {
         }
     });
     let selected = RwSignal::new(String::from("Daily/General"));
+    // An open swap menu does not follow to another section and back.
+    Effect::new(move |_| {
+        selected.track();
+        swapping.0.set(None);
+    });
     let _ = set_interval(move || now.set(now_ms()), Duration::from_secs(1));
     live::refresh();
     let _ = set_interval(live::refresh, Duration::from_secs(300));
@@ -427,12 +461,20 @@ fn App() -> impl IntoView {
                 .iter()
                 .filter(|g| g.tab == Tab::Daily)
                 .flat_map(|g| &g.items)
-                .filter(|i| !hidden.contains(&i.id) && !is_skipped(s, i, now_ms()))
+                .filter(|i| !hidden.contains(&i.id) && !pledge::unpledged(s, &i.id) && !is_skipped(s, i, now_ms()))
                 .map(|i| i.id.clone())
                 .collect()
         });
-        if state.with_untracked(|s| s.history.get(&day).map(|d| &d.shown) != Some(&shown)) {
-            state.update(|s| s.history.entry(day).or_default().shown = shown);
+        let record = state.with(|s| {
+            let mut record = s.history.get(&day).cloned().unwrap_or_default();
+            record.shown = shown;
+            pledge::settle(s, &mut record, pledge::today(day * MS_DAY));
+            record
+        });
+        if state.with_untracked(|s| s.history.get(&day) != Some(&record)) {
+            state.update(|s| {
+                s.history.insert(day, record);
+            });
         }
     });
 
@@ -876,20 +918,36 @@ fn row(
     leaving: Leaving,
 ) -> impl IntoView {
             let Item { id, name, custom, reset: own } = item;
-            // A smaller step under the task before it. The Steel Path Descendia takes the
-            // normal one's place once that is no longer on show.
+            // A smaller step under the task before it. Tau incursions hang from the Steel Path ones;
+            // the Steel Path Descendia takes the normal one's place once that is no longer on show.
             let is_tau = id == "tau-incursions";
             let is_step = id == "descendia-sp";
-            let sub = move || {
-                is_tau || (is_step && !in_completed && state.with(|s| {
-                    let first = "descendia";
-                    let week = period(r, now.get());
-                    let ticked = s.done.get(first) == Some(&week) && !leaving.with(|l| l.contains_key(first));
-                    let away = s.skipped.get(first) == Some(&week) || (s.hidden.contains(first) && !show_hidden.get());
-                    !ticked && !away
-                }))
-            };
+            // Whether the task above is still on the list.
+            let above = move |first: &str| state.with(|s| {
+                let due = period(r, now.get());
+                let ticked = s.done.get(first) == Some(&due) && !leaving.with(|l| l.contains_key(first));
+                let away = s.skipped.get(first) == Some(&due) || (s.hidden.contains(first) && !show_hidden.get());
+                !ticked && !away
+            });
+            let tied = move || is_tau && !in_completed && above("incursions");
+            let sub = move || tied() || (is_tau && in_completed) || (is_step && !in_completed && above("descendia"));
+            // When the Steel Path task goes, the tau one swoops up into its place.
+            let risen = RwSignal::new(false);
+            Effect::new(move |was: Option<bool>| {
+                let is = tied();
+                if was == Some(true) && !is {
+                    risen.set(true);
+                    set_timeout(move || { let _ = risen.try_set(false); }, Duration::from_millis(900));
+                }
+                is
+            });
             let is_baro = id == BARO_TASK;
+            let syndicate = pledge::is_syndicate(&id);
+            let can_swap = syndicate && !in_completed;
+            let swapping = expect_context::<pledge::Swapping>();
+            let (swap_id, swap_open, swap_name) = (id.clone(), id.clone(), name.clone());
+            let swapping_this = move || swapping.0.with(|o| o.as_deref() == Some(swap_open.as_str()));
+            let other = id.clone();
             let locked = move || is_baro && !baro_here(now.get());
             let f2 = id.clone();
             let g = id.clone();
@@ -904,9 +962,20 @@ fn row(
             let hidden_class = hidden.clone();
             let hidden_class2 = hidden.clone();
             let done_btn = done.clone();
+            let pending = expect_context::<Pending>();
+            // Whether a tick sends this row into the one above, settled when it is ticked: only if that one is staying.
+            let merging = RwSignal::new(false);
             let toggle = move |_| {
                 let n = now_ms();
                 let p = period(own, n);
+                if is_tau && !in_completed {
+                    let above = "incursions";
+                    let due = period(r, n);
+                    let staying = state.with_untracked(|s| {
+                        s.done.get(above) != Some(&due) && s.skipped.get(above) != Some(&due) && (!s.hidden.contains(above) || show_hidden.get_untracked())
+                    }) && pending.0.with_untracked(|p| !p.contains_key(above));
+                    merging.set(staying);
+                }
                 if state.with_untracked(|s| s.done.get(&c) != Some(&p)) {
                     leaving.update(|l| { l.insert(c.clone(), n); });
                 }
@@ -934,7 +1003,6 @@ fn row(
                     leaving.update(|l| { l.remove(&c); });
                 }
             };
-            let pending = expect_context::<Pending>();
             let key = d.clone();
             let (key2, key3, key4, key5) = (key.clone(), key.clone(), key.clone(), key.clone());
             // Hiding, removing and skipping wait out their animation, so they can be undone.
@@ -975,7 +1043,7 @@ fn row(
             view! {
                 <li class:fizzle=move || pending.get(&key3).is_some_and(|p| !p.1)
                     class:slide=move || pending.get(&key4).is_some_and(|p| p.1)
-                    class:done=done.clone() class:faded=hidden_class class:sub=sub class:locked=locked
+                    class:done=done.clone() class:faded=hidden_class class:sub=sub class:tied=tied class:merging=move || merging.get() class:risen=move || risen.get() class:locked=locked class:swapping=swapping_this
                     title=move || locked().then_some("Available when Baro Ki'Teer is in a relay")
                     class:leaving=move || !in_completed && leaving.with(|l| l.contains_key(&f))
                     style:display={
@@ -983,7 +1051,7 @@ fn row(
                     let id_ = f2.clone();
                     move || {
                         let gone = done() && !leaving.with(|l| l.contains_key(&id_));
-                        if !in_completed && (gone || passed_row() || (hidden() && !show_hidden.get())) { "none" } else { "" }
+                        if !in_completed && (gone || passed_row() || (hidden() && !show_hidden.get()) || state.with(|s| pledge::unpledged(s, &other))) { "none" } else { "" }
                     }
                 }>
                     <label>
@@ -994,11 +1062,22 @@ fn row(
                         </span>
                     </label>
                     <div class="ticks">
-                        <button class="tick" on:click=hide disabled=locked
+                        <button class="tick" on:click=hide disabled=locked style:display=move || if syndicate { "none" } else { "" }
                             aria-label={move || format!("{} {hide_name}", if custom { "Remove" } else if hidden_btn() { "Unhide" } else { "Hide" })}
                             title=move || if custom { "Remove" } else if hidden_class2() { "Unhide" } else { "Hide task" }>
                             {if custom { cross_icon().into_any() } else { eye_icon().into_any() }}
                         </button>
+                        {can_swap.then(|| {
+                            let (id, done, name) = (swap_id.clone(), done.clone(), swap_name.clone());
+                            view! {
+                                <button class="tick" style:display=move || if done() { "none" } else { "" }
+                                    aria-label=format!("Swap {name} for another") title="Swap pledge"
+                                    on:click=move |_| swapping.0.update(|o| {
+                                        *o = if o.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) };
+                                    })
+                                    inner_html=SWAP_ICON></button>
+                            }
+                        })}
                         {move || (!done_btn()).then(|| {
                             let (label, title, skip_name, skip) = (passed_label.clone(), passed_title.clone(), skip_name.clone(), skip.clone());
                             view! {
@@ -1010,6 +1089,7 @@ fn row(
                         })}
                     </div>
                     {undo_button(pending, key5)}
+                    {can_swap.then(|| pledge::swap_menu(state, swap_id, swap_name, swapping))}
                 </li>
             }
 }
@@ -1031,6 +1111,9 @@ fn group(
         let (d, t) = state.with(|s| tally(&rest, s, now.get()));
         d == t && !state.with(|s| s.hidden_sections.contains(&key(&rest))) && !rest.items.iter().any(|i| leaving.with(|l| l.contains_key(&i.id)))
     };
+    // Daily Standing holds the pledged syndicates, so it cannot be hidden as a whole.
+    let fixed = g.title == "Daily Standing";
+    let setup = move || fixed && state.with(pledge::setting_up);
     // Daily Standing is shown in two parts, each under its own small heading.
     let parts: Vec<(Option<&str>, Vec<Item>)> = if g.title == "Daily Standing" {
         let (pledge, other) = g.items.into_iter().partition(|i| PLEDGE.contains(&i.id.as_str()));
@@ -1045,7 +1128,7 @@ fn group(
             // The heading goes away once no row under it is showing.
             let empty = move || state.with(|s| ids.iter().all(|id| {
                 let done = s.done.get(id) == Some(&period(r, now.get())) && !leaving.with(|l| l.contains_key(id));
-                done || s.skipped.get(id) == Some(&period(r, now.get())) || (s.hidden.contains(id) && !show_hidden.get())
+                done || pledge::unpledged(s, id) || s.skipped.get(id) == Some(&period(r, now.get())) || (s.hidden.contains(id) && !show_hidden.get())
             }));
             let heading = heading.map(|h| view! { <h3 style:display=move || if empty() { "none" } else { "" }>{h}</h3> });
             let rows = items.into_iter().map(|i| row(i, r, daily, false, state, now, show_hidden, leaving)).collect_view();
@@ -1058,18 +1141,19 @@ fn group(
                 <h2>{g.title}</h2>
                 <span>{move || if g.title == ROTATING { "Every 4 days".to_string() } else { timer(r, now.get()) }}</span>
             </div>
-            <p>
+            <p style:display=move || if setup() { "none" } else { "" }>
                 <span>{move || {
                     let (d, t) = state.with(|s| tally(&summary, s, now.get()));
                     if state.with(|s| section_off(s, &away2)) { "Hidden section".to_string() } else { format!("{d} of {t} done") }
                 }}</span>
-                <button type="button" class="act" on:click=move |_| state.update(|s| toggle_section(s, &toggled))>
+                <button type="button" class="act" style:display=if fixed { "none" } else { "" } on:click=move |_| state.update(|s| toggle_section(s, &toggled))>
                     {move || if off() { "Unhide Section" } else { "Hide Section" }}
                 </button>
             </p>
         </header>
-        {lists}
-        {move || all_done().then(|| view! { <p class="empty">"Nothing left here. Finished and skipped tasks are under Completed."</p> })}
+        {fixed.then(|| view! { <pledge::Picker state /> })}
+        <div style:display=move || if setup() { "none" } else { "" }>{lists}</div>
+        {move || (!setup() && all_done()).then(|| view! { <p class="empty">"Nothing left here. Finished and skipped tasks are under Completed."</p> })}
     }
 }
 
@@ -1091,27 +1175,59 @@ mod section_tests {
     }
 
     #[test]
-    fn pledge_standing_and_hidden_tasks_stay_out_of_the_figures() {
+    fn only_pledged_syndicates_show_and_count() {
         let mut s = State::default();
-        s.hidden.insert("login".into());
+        // Until a choice is confirmed, none of the six is listed or counted.
+        assert!(pledge::unpledged(&s, "st-suda") && !pledge::unpledged(&s, "login"));
+        s.pledged = ["st-suda", "st-hexis"].map(String::from).into();
+        assert!(!pledge::unpledged(&s, "st-suda") && pledge::unpledged(&s, "st-loka"));
+
+        // Today's record takes the ticks of the chosen two only.
+        s.done = BTreeMap::from([("st-suda".into(), 9), ("st-loka".into(), 9), ("st-hexis".into(), 8)]);
+        let mut record = stats::Day::default();
+        record.done.extend(["st-loka".into(), "sortie".into()]);
+        pledge::settle(&s, &mut record, 9);
+        assert_eq!(record.done, ["sortie", "st-suda"].map(String::from).into());
+    }
+
+    #[test]
+    fn older_saves_keep_their_figures_and_lose_syndicate_hiding() {
         let ids = |v: &[&str]| v.iter().map(|i| i.to_string()).collect::<BTreeSet<_>>();
-        let pledges = ["st-meridian", "st-hexis", "st-suda", "st-perrin", "st-veil", "st-loka"];
-        assert!(pledges.iter().all(|&id| uncounted(&s).contains(id)));
-        assert!(!uncounted(&s).contains("st-spend"));
+        let mut s = State::default();
+        s.hidden = ids(&["st-loka", "login"]);
+        s.hidden_sections = ids(&["Daily/Daily Standing"]);
+        s.history.insert(9, stats::Day { done: ids(&["st-suda", "sortie"]), shown: ids(&["st-suda", "sortie"]) });
+        pledge::upgrade(&mut s);
+        assert_eq!(s.hidden, ids(&["login"]));
+        assert!(s.hidden_sections.is_empty());
+        assert_eq!(s.history[&9], stats::Day { done: ids(&["sortie"]), shown: ids(&["sortie"]) });
+        // Only once: later syndicate ticks are part of the history.
+        s.history.insert(10, stats::Day { done: ids(&["st-suda"]), shown: ids(&["st-suda"]) });
+        pledge::upgrade(&mut s);
+        assert_eq!(s.history[&10].done, ids(&["st-suda"]));
+    }
 
-        // A day with only pledge and hidden ticks is not an active day.
-        let mut ticked = ids(&pledges);
-        ticked.insert("login".into());
-        let mut shown = ticked.clone();
-        shown.insert("sortie".into());
-        let history = BTreeMap::from([(9, stats::Day { done: ticked, shown: shown.clone() })]);
-        let got = stats::summary(&history, &uncounted(&s), 10);
-        assert_eq!((got.streak, got.active, got.average), (0, 0, Some(0)));
+    #[test]
+    fn a_new_or_reset_save_keeps_its_syndicate_ticks() {
+        let mut s = fresh();
+        let day = stats::Day { done: ["st-suda".to_string()].into(), shown: ["st-suda".to_string()].into() };
+        s.history.insert(9, day.clone());
+        pledge::upgrade(&mut s);
+        assert_eq!(s.history[&9], day);
+    }
 
-        // Ticking the one task that counts gives a full day.
-        let history = BTreeMap::from([(9, stats::Day { done: ids(&["sortie"]), shown })]);
-        let got = stats::summary(&history, &uncounted(&s), 10);
-        assert_eq!((got.streak, got.active, got.average), (1, 1, Some(100)));
+    #[test]
+    fn syndicates_and_their_section_cannot_be_hidden() {
+        let mut s = fresh();
+        s.hidden.insert("st-veil".into());
+        s.hidden_sections.insert("Daily/Daily Standing".into());
+        s.pledged = ["st-suda", "st-hexis", "st-veil", "nonsense"].map(String::from).into();
+        pledge::upgrade(&mut s);
+        assert!(s.hidden.is_empty() && s.hidden_sections.is_empty());
+        assert!(s.pledged.len() == 2 && s.pledged.iter().all(|id| pledge::is_syndicate(id)));
+        let g = groups(&s).into_iter().find(|g| g.title == "Daily Standing").unwrap();
+        toggle_section(&mut s, &g);
+        assert!(s.hidden_sections.is_empty());
     }
 
     #[test]

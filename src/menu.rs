@@ -71,7 +71,9 @@ fn parse_backup(text: &str) -> Option<Backup> {
     value.get("done")?;
     value.get("hidden")?;
     let theme = Theme::parse(value.get("theme").and_then(|t| t.as_str()));
-    Some(Backup { state: serde_json::from_value(value).ok()?, theme })
+    let mut state: State = serde_json::from_value(value).ok()?;
+    crate::pledge::upgrade(&mut state);
+    Some(Backup { state, theme })
 }
 
 #[component]
@@ -79,14 +81,14 @@ pub fn Summary(state: RwSignal<State>, now: RwSignal<i64>) -> impl IntoView {
     let figures = Memo::new(move |_| {
         let n = now.get();
         state.with(|s| {
-            let sum = stats::summary(&s.history, &crate::uncounted(s), n.div_euclid(MS_DAY));
+            let sum = stats::summary(&s.history, &crate::hidden_ids(s), n.div_euclid(MS_DAY));
             let (done, total) = groups(s)
                 .iter()
                 .filter(|g| g.tab == crate::Tab::Weekly)
                 .map(|g| tally(g, s, n))
                 .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
             // Today's share, worked out the same way as each day in the average.
-            let today = s.history.get(&n.div_euclid(MS_DAY)).and_then(|d| d.rate(&crate::uncounted(s)));
+            let today = s.history.get(&n.div_euclid(MS_DAY)).and_then(|d| d.rate(&crate::hidden_ids(s)));
             let week = crate::period(crate::Reset::Weekly, n);
             let weekly = stats::average(&s.weeks, &crate::hidden_ids(s), week, 8);
             [
@@ -162,7 +164,7 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
         }
         // Only our own keys: other sites on the same github.io address share this storage.
         theme.set(Theme::Auto);
-        state.set(State::default());
+        state.set(crate::fresh());
         if let Some(s) = storage() {
             let _ = s.remove_item(THEME_KEY);
         }
@@ -172,17 +174,27 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
     let tasks = move || {
         // Rebuild only when the set of tasks changes, so switches keep keyboard focus.
         let list = Memo::new(move |_| state.with(groups));
-        move || list.get().into_iter().map(|g| view! {
-            <fieldset>
-                <legend>
+        move || list.get().into_iter().map(|g| {
+            let title = format!("{:?}: {}", g.tab, g.title);
+            // The pledge syndicates, and the section that holds them, are never hidden, so they get no switch.
+            let head = if g.title == "Daily Standing" {
+                view! { <span>{title}</span> }.into_any()
+            } else {
+                let (a, b) = (g.clone(), g.clone());
+                view! {
                     <label>
                         <input type="checkbox" role="switch"
-                            prop:checked={let g = g.clone(); move || state.with(|s| !crate::section_off(s, &g))}
-                            on:change={let g = g.clone(); move |_| state.update(|s| crate::toggle_section(s, &g))} />
-                        <span>{format!("{:?}: {}", g.tab, g.title)}</span>
+                            prop:checked=move || state.with(|s| !crate::section_off(s, &a))
+                            on:change=move |_| state.update(|s| crate::toggle_section(s, &b)) />
+                        <span>{title}</span>
                     </label>
-                </legend>
-                {g.items.into_iter().map(|i| {
+                }
+                .into_any()
+            };
+            view! {
+            <fieldset>
+                <legend>{head}</legend>
+                {g.items.into_iter().filter(|i| !crate::pledge::is_syndicate(&i.id)).map(|i| {
                     let (a, b) = (i.id.clone(), i.id);
                     view! {
                         <label>
@@ -197,6 +209,7 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
                     }
                 }).collect_view()}
             </fieldset>
+            }
         }).collect_view()
     };
     view! {
@@ -284,6 +297,21 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
                                 } />
                         </label>
                         <button class="act" on:click=move |_| state.update(|s| s.accent = None)>"Use Default Color"</button>
+                    </div>
+                    <h2>"Effects"</h2>
+                    <div class="effects">
+                        <label class="mono">
+                            <input type="checkbox" role="switch"
+                                prop:checked=move || state.with(|s| !s.stars_off)
+                                on:change:target=move |ev| { let on = ev.target().checked(); state.update(|s| s.stars_off = !on); } />
+                            <span>"Twinkling Stars"</span>
+                        </label>
+                        <label class="mono">
+                            <input type="checkbox" role="switch"
+                                prop:checked=move || state.with(|s| !s.still)
+                                on:change:target=move |ev| { let on = ev.target().checked(); state.update(|s| s.still = !on); } />
+                            <span>"Animations"</span>
+                        </label>
                     </div>
                     <details class="dropdown">
                         <summary>"Show or Hide Tasks"</summary>

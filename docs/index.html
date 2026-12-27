@@ -2,23 +2,23 @@
 <html lang="en" data-mono>
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-AIAo3eSrexztaDTg+n9ci+Fr7nUDRiIeMpyTpjMKthM=' 'sha256-e0TsQ7kgIOuWxooQ81dcZkVEQQla+nS0aagAxHytFoc='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.warframestat.us https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-QIAk/LMNaNUly1iuaj/ysBUJS0SwUk5ad+xaDcXgwv8=' 'sha256-Jy1b0MpOKu5DjJXDAsh60nySm6CQGi0/x29ynWLbmtI='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.warframestat.us https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Tenno Tracker</title>
-  <link rel="stylesheet" href="./style-1dbbd9fa2105a4a2.css" integrity="sha384-QxLDxz2OXjAip5c842TbsX1zJDibcGRVYlc0XaZCr9j6ce/0jmmxqBSlGfKxv4+b"/>
+  <link rel="stylesheet" href="./style-f17922ce428395e1.css" integrity="sha384-4nxERq0KSajf+uF8h8DGAAc3usQTa5C4MjuZVYaw5bqoYQjG2pzmtjrE2U8Dwv8f"/>
   
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   
   
 <script type="module">
-import init, * as bindings from './tennotracker-37377f4fa2ca0bc0.js';
+import init, * as bindings from './tennotracker-d4378b50d3d92993.js';
 
 window.wasmBindings = bindings;
 
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: './tennotracker-c21f37074a977e7a_bg.wasm' });
+    wasm = await init({ module_or_path: './tennotracker-0e18f8e327f4b8c4_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -29,12 +29,15 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
 
 </script>
   <script>
+    // Animations are left out when the device asks for less motion, or they are switched off in Settings.
+    const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.hasAttribute("data-still");
     // A slight press on whatever was clicked. Small controls dip a little further than big ones.
     // It uses `scale`, so it sits on top of any movement the element already has.
     addEventListener("click", (e) => {
-      if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      if (still()) return;
       const hit = e.target.closest?.("button, a.act, label, input, .wheel, .summary > div");
-      if (!hit || hit.disabled || hit.closest("li.locked")) return;
+      // The theme toggle is left alone: shrunk inside its own box, it looks squashed.
+      if (!hit || hit.disabled || hit.closest("li.locked, .themes")) return;
       const press = (el, depth) => el.animate(
         [{ scale: 1 }, { scale: 1 - depth, offset: .4 }, { scale: 1 }],
         { duration: 180, easing: "ease-out" });
@@ -52,6 +55,59 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         menu().querySelector(".sheet").setAttribute("aria-expanded", on);
         if (on) menu().scrollTop = menu().scrollHeight;
       };
+      // Changing section on a phone with an arrow: the old page slides out as the new one slides in beside it.
+      // Everything under the counters moves together, so the two pages never cross.
+      let way = 0;
+      const pieces = () => [...document.querySelectorAll(".board, .content > .tools, .content > .add, main > .version")];
+      const swipe = (to) => {
+        const dir = way;
+        way = 0;
+        if (to.classList.contains("active") || still()) return;
+        document.querySelector(".ghost")?.remove();
+        const parts = pieces();
+        parts.forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
+        // Picked from the open menu rather than stepped to with an arrow: the new page pops into view.
+        if (!dir) {
+          const origin = { transformOrigin: "50% 80px" };
+          requestAnimationFrame(() => document.querySelector(".board").animate(
+            [{ scale: .9, opacity: 0, ...origin }, { scale: 1, opacity: 1, ...origin }],
+            { duration: 260, easing: "cubic-bezier(.3, 1.35, .5, 1)" }));
+          return;
+        }
+        // A still copy of the page being left, each piece held where it was on screen.
+        const ghost = document.createElement("div");
+        ghost.className = "ghost";
+        ghost.inert = true;
+        ghost.setAttribute("aria-hidden", "true");
+        let top = null;
+        for (const el of parts) {
+          const at = el.getBoundingClientRect();
+          const copy = el.cloneNode(true);
+          if (el.matches(".board")) { copy.className = "page"; top = at.top; }
+          // Rows part-way through an animation keep that look in the copy rather than starting over.
+          const was = [...el.querySelectorAll("*")], now = copy.querySelectorAll("*");
+          el.getAnimations({ subtree: true }).forEach((a) => {
+            const i = was.indexOf(a.effect.target);
+            if (i < 0 || a.effect.pseudoElement) return;
+            const look = getComputedStyle(was[i]);
+            Object.assign(now[i].style, { animation: "none", opacity: look.opacity, filter: look.filter,
+              translate: look.translate, scale: look.scale, margin: look.margin });
+          });
+          Object.assign(copy.style, { position: "absolute", margin: "0", top: at.top + "px", left: at.left + "px", width: at.width + "px" });
+          ghost.append(copy);
+        }
+        document.querySelector("main").append(ghost);
+        const timing = { duration: 340, easing: "cubic-bezier(.22, .8, .24, 1)" };
+        const off = dir * innerWidth;
+        requestAnimationFrame(() => {
+          // Keep the copy from running over the counters when the page was scrolled down.
+          const now = document.querySelector(".board").getBoundingClientRect().top;
+          ghost.style.clipPath = `inset(${Math.max(0, now)}px -100vw -100vh)`;
+          pieces().filter((el) => !ghost.contains(el)).forEach((el) => el.animate([{ translate: `${off}px 0` }, { translate: "0 0" }], timing));
+          ghost.animate([{ translate: "0 0" }, { translate: `${-off}px 0` }], { ...timing, fill: "forwards" })
+            .finished.finally(() => ghost.remove());
+        });
+      };
       addEventListener("click", (e) => {
         if (!phone.matches || !menu()) return;
         // A tap outside the open menu only closes it, so nothing underneath gets ticked by accident.
@@ -64,8 +120,13 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         else if (step) {
           const all = [...menu().querySelectorAll(".navgroup button")];
           const at = all.findIndex((b) => b.classList.contains("active"));
+          way = Number(step.dataset.step);
           all[(Math.max(at, 0) + Number(step.dataset.step) + all.length) % all.length]?.click();
-        } else if (e.target.closest(".navgroup button")) { open(false); scrollTo(0, 0); }
+        } else if (e.target.closest(".navgroup button")) {
+          swipe(e.target.closest(".navgroup button"));
+          open(false);
+          scrollTo(0, 0);
+        }
       }, true);
       addEventListener("keydown", (e) => { if (e.key === "Escape" && menu()?.classList.contains("open")) open(false); });
       let from = null;
@@ -82,6 +143,6 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       phone.addEventListener("change", () => menu() && open(false));
     })();
   </script>
-<link rel="modulepreload" href="./tennotracker-37377f4fa2ca0bc0.js" crossorigin="anonymous" integrity="sha384-EBd7hjo1hweQAHKK9J9q9J8SmzUJobwnVT5UMC7I9g7TErN7c/IFPE63yqL29LjV"><link rel="preload" href="./tennotracker-c21f37074a977e7a_bg.wasm" crossorigin="anonymous" integrity="sha384-d3LbF9NYz9MgiWHTRW3sRRzGeIYJ1QiGHHRF/ZpQ0T/l+hE+a8cwfu+gKYtS9CIW" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="./tennotracker-d4378b50d3d92993.js" crossorigin="anonymous" integrity="sha384-6f6DMDuwyBqG0OjCb3Td5dj3Hrp1NJZeAMgC+qQRpmpEpEm07kapb+1t43MJiQOU"><link rel="preload" href="./tennotracker-0e18f8e327f4b8c4_bg.wasm" crossorigin="anonymous" integrity="sha384-dpY4Twybhy0aP15yTk8dMDVqPsKVw8CKnpJjrLaKp473ZAKFipOBlEFQJ5AJz/aq" as="fetch" type="application/wasm"></head>
 <body></body>
 </html>

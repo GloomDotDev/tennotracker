@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// One UTC day or one week: the tasks ticked, and the ones that were on the list.
 /// Ids, not counts, so that hiding a task also takes it out of past days.
-#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Day {
     pub done: BTreeSet<String>,
