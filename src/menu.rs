@@ -53,6 +53,12 @@ fn can_save(state: &State) -> bool {
     }
 }
 
+/// A link that downloads everything saved, as a file.
+pub fn export_url(state: RwSignal<State>, theme: RwSignal<Theme>) -> String {
+    let json = state.with(|s| write_backup(s, theme.get()));
+    format!("data:application/json;charset=utf-8,{}", String::from(js_sys::encode_uri_component(&json)))
+}
+
 struct Backup {
     state: State,
     theme: Theme,
@@ -87,14 +93,14 @@ pub fn Summary(state: RwSignal<State>, now: RwSignal<i64>) -> impl IntoView {
                 .filter(|g| g.tab == crate::Tab::Weekly)
                 .map(|g| tally(g, s, n))
                 .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
-            // Today's share, worked out the same way as each day in the average.
-            let today = s.history.get(&n.div_euclid(MS_DAY)).and_then(|d| d.rate(&crate::hidden_ids(s)));
+            // Today's share is what the lists show, so a tick that carries over midnight stays counted.
+            let (today_done, today_total) = crate::dailies(s, n);
             let week = crate::period(crate::Reset::Weekly, n);
             let weekly = stats::average(&s.weeks, &crate::hidden_ids(s), week, 8);
             [
                 format!("{} {}", sum.streak, if sum.streak == 1 { "day" } else { "days" }),
                 format!("{} of last 7", sum.active),
-                format!("{}%", (today.unwrap_or(0.0) * 100.0).round()),
+                format!("{}%", (today_done * 200 + today_total) / (today_total * 2).max(1)),
                 sum.average.map_or("No data yet".into(), |a| format!("{a}%")),
                 format!("{}%", done * 100 / total.max(1)),
                 weekly.map_or("No data yet".into(), |a| format!("{a}%")),
@@ -145,6 +151,28 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
     let confirm = RwSignal::new(false);
     let message = RwSignal::new("");
     let themes_open = RwSignal::new(false);
+    let health = expect_context::<crate::Health>();
+    let themes = NodeRef::<leptos::html::Div>::new();
+    let gear = NodeRef::<leptos::html::Button>::new();
+    // A press anywhere else closes the theme control. Safari gives tapped buttons no focus, so
+    // losing it cannot be relied on.
+    window_event_listener(leptos::ev::pointerdown, move |ev| {
+        if themes_open.get_untracked() && themes.get_untracked().is_some_and(|el| !ev.composed_path().includes(&el, 0)) {
+            themes_open.set(false);
+        }
+    });
+    window_event_listener(leptos::ev::keydown, move |ev| {
+        if ev.key() != "Escape" {
+            return;
+        }
+        themes_open.set(false);
+        if open.get_untracked() {
+            open.set(false);
+            if let Some(b) = gear.get_untracked() {
+                let _ = b.focus();
+            }
+        }
+    });
     // The pending close after the pointer leaves, so that coming back cancels it.
     let closing = StoredValue::new(None::<TimeoutHandle>);
     let keep_open = move || {
@@ -152,10 +180,6 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
             t.clear();
         }
         closing.set_value(None);
-    };
-    let export = move || {
-        let json = state.with(|s| write_backup(s, theme.get()));
-        format!("data:application/json;charset=utf-8,{}", String::from(js_sys::encode_uri_component(&json)))
     };
     let reset = move |_| {
         if !confirm.get_untracked() {
@@ -167,7 +191,10 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
         state.set(crate::fresh());
         if let Some(s) = storage() {
             let _ = s.remove_item(THEME_KEY);
+            let _ = s.remove_item(crate::DAMAGED_KEY);
         }
+        health.damaged.set(None);
+        health.writable.set(true);
         confirm.set(false);
         message.set("All saved data was reset.");
     };
@@ -213,8 +240,8 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
         }).collect_view()
     };
     view! {
-        <div class="controls" on:keydown=move |ev| if ev.key() == "Escape" { open.set(false) }>
-            <div class="themes" class:open=move || themes_open.get() role="group" aria-label="Appearance"
+        <div class="controls">
+            <div class="themes" node_ref=themes class:open=move || themes_open.get() role="group" aria-label="Appearance"
                 on:mouseenter=move |_| keep_open()
                 on:mouseleave=move |_| {
                     keep_open();
@@ -242,14 +269,16 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
                     })
                     .collect_view()}
             </div>
-            <button class="icon" aria-label="Settings" aria-expanded=move || open.get().to_string()
+            <button class="icon" node_ref=gear aria-label="Settings" aria-expanded=move || open.get().to_string()
                 on:click=move |_| { open.update(|o| *o = !*o); confirm.set(false); message.set(""); }>"⚙"</button>
+            // Catches a click anywhere else, so it closes Settings and does nothing more.
+            {move || open.get().then(|| view! { <div class="catch" on:click=move |_| open.set(false)></div> })}
             // Always in the page, so that it can shrink away as well as pop out.
             <div class="panel" class:open=move || open.get() role="dialog" aria-label="Settings">
                     <h2>"Memory"</h2>
                     <p>"Your ticks, hidden tasks, custom tasks and history are saved in this browser only."</p>
                     <div class="row">
-                        <a class="act" href=export download="tenno-tracker-settings.json">"Export Settings"</a>
+                        <a class="act" href=move || export_url(state, theme) download="tenno-tracker-settings.json">"Export Settings"</a>
                         <label class="act">"Import Settings"
                             <input type="file" accept=".json,application/json" class="file"
                                 on:change:target=move |ev| {
@@ -264,6 +293,7 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
                                                 message.set("That file is too large for this browser to save. Nothing changed.");
                                             }
                                             Some(b) => {
+                                                health.writable.set(true);
                                                 state.set(b.state);
                                                 theme.set(b.theme);
                                                 message.set("Settings imported.");

@@ -69,6 +69,13 @@ pub fn Picker(state: RwSignal<State>) -> impl IntoView {
         switching.set(false);
         draft.set(BTreeSet::new());
     };
+    // This menu and a row's swap list are never open together.
+    let swapping = expect_context::<Swapping>();
+    Effect::new(move |_| {
+        if swapping.0.with(Option::is_some) {
+            close();
+        }
+    });
     let choices = PLEDGE
         .iter()
         .zip(NAMES)
@@ -86,8 +93,8 @@ pub fn Picker(state: RwSignal<State>) -> impl IntoView {
         })
         .collect_view();
     view! {
-        <div class="pledge" class:setup=move || unset.get() role="group" aria-label="Syndicate pledge"
-            style:display=move || if open() { "" } else { "none" }>
+        <div class="fold" style:display=move || if open() { "" } else { "none" }><div>
+        <div class="pledge" class:setup=move || unset.get() role="group" aria-label="Syndicate pledge">
             {move || unset.get().then(|| view! { <h3>"Select Faction Pledge"</h3> })}
             <p>{move || if unset.get() { "Choose up to two, then confirm." } else { "Which syndicates are you pledged to? Choose up to two, then confirm." }}</p>
             <div class="choose">
@@ -109,8 +116,10 @@ pub fn Picker(state: RwSignal<State>) -> impl IntoView {
                 </div>
             </div>
         </div>
+        </div></div>
         <button type="button" class="act change" style:display=move || if open() { "none" } else { "" }
             on:click=move |_| {
+                swapping.0.set(None);
                 draft.set(state.with_untracked(|s| s.pledged.clone()));
                 switching.set(true);
             }>{move || if unset.get() { "Select Faction Pledge" } else { "Change Pledge" }}</button>
@@ -139,13 +148,13 @@ pub fn swap_menu(state: RwSignal<State>, id: String, name: String, swapping: Swa
                 })
                 .collect_view();
             view! {
-                <div class="swap" role="group" aria-label=format!("Swap {name} for")>
+                <div class="swap fold" role="group" aria-label=format!("Swap {name} for")><div><div class="inside">
                     <p>{format!("Swap {name} for")}</p>
                     <div class="choose">
                         {choices}
                         <button type="button" class="act go" on:click=move |_| swapping.0.set(None)>"Cancel"</button>
                     </div>
-                </div>
+                </div></div></div>
             }
         })
     }

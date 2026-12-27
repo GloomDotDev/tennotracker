@@ -2,6 +2,9 @@
 
 use serde::Deserialize;
 
+/// The game runs a handful at once. Far more than this means a broken feed, which must not stall the page.
+pub const MOST: usize = 50;
+
 /// How long "Check Now" stays off after being pressed.
 pub const COOLDOWN: i64 = 30_000;
 
@@ -97,6 +100,7 @@ pub fn parse(json: &str, millis: impl Fn(&str) -> i64) -> Option<Vec<Alert>> {
         .collect();
     // Gifts first, then whatever runs out soonest.
     out.sort_by_key(|a| (!a.gift, a.ends));
+    out.truncate(MOST);
     Some(out)
 }
 
@@ -112,6 +116,13 @@ mod tests {
         assert_eq!(wait_left(1_000_000, 1_029_001), 1);
         assert_eq!(wait_left(1_000_000, 1_030_000), 0);
         assert_eq!(wait_left(9_000_000, 1_000_000), 0);
+    }
+
+    #[test]
+    fn a_flood_of_alerts_is_cut_short() {
+        let json = format!("[{}]", (0..20_000).map(|i| format!(r#"{{"id":"{i}","expiry":"{i}"}}"#)).collect::<Vec<_>>().join(","));
+        let got = parse(&json, |s| s.parse().unwrap()).unwrap();
+        assert_eq!((got.len(), got[0].id.as_str()), (MOST, "0"));
     }
 
     #[test]

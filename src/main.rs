@@ -16,6 +16,8 @@ use wasm_bindgen::{JsCast, closure::Closure};
 use tasks::*;
 
 const STORAGE_KEY: &str = "tennotracker-v1";
+/// Where a save that cannot be read is put aside, so that starting fresh does not destroy it.
+const DAMAGED_KEY: &str = "tennotracker-v1-damaged";
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -57,6 +59,8 @@ struct State {
 
 /// How long a ticked task takes to fade before it moves to Completed.
 const FADE: Duration = Duration::from_secs(5);
+/// How long rows take to glide into a space left behind; matches the script in index.html.
+const GLIDE: Duration = Duration::from_millis(300);
 const COMPLETED: &str = "Completed";
 const ALERTS: &str = "Alerts";
 /// Baro's stock can only be checked while he is in a relay.
@@ -133,6 +137,16 @@ fn undo_button(pending: Pending, key: String) -> impl IntoView {
             view! { <button type="button" class="act undo" on:click=move |_| pending.undo(&key)>"Undo"</button> }
         })
     }
+}
+
+/// When a row's hide, skip or fade began. It only changes when one starts or ends.
+fn began(pending: Pending, leaving: Leaving, waiting: String, fading: String) -> Memo<Option<i64>> {
+    Memo::new(move |_| pending.get(&waiting).map(|p| p.0).or_else(|| leaving.with(|l| l.get(&fading).copied())))
+}
+
+/// A negative animation delay, so that a list rebuilt part-way through carries on rather than starting over.
+fn delay(began: Option<i64>) -> String {
+    began.map_or_else(String::new, |t| format!("{}ms", (t - now_ms()).min(0)))
 }
 
 fn is_skipped(s: &State, i: &Item, now: i64) -> bool {
@@ -255,15 +269,85 @@ fn fresh() -> State {
     State { pledges_upgraded: true, ..State::default() }
 }
 
-fn load() -> State {
-    storage()
-        .and_then(|s| s.get_item(STORAGE_KEY).ok().flatten())
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .map(|mut s| {
-            pledge::upgrade(&mut s);
-            s
-        })
-        .unwrap_or_else(fresh)
+/// What a save holds, or `None` when it cannot be read.
+fn read_save(raw: &str) -> Option<State> {
+    // Only an object is a save: a list would otherwise be read as one with everything left out.
+    if !raw.trim_start().starts_with('{') {
+        return None;
+    }
+    let mut s: State = serde_json::from_str(raw).ok()?;
+    pledge::upgrade(&mut s);
+    Some(s)
+}
+
+/// The saved state, a save that could not be read, and whether it is safe to write over what is stored.
+fn load() -> (State, Option<String>, bool) {
+    let store = storage();
+    let read = |key: &str| store.as_ref().and_then(|s| s.get_item(key).ok().flatten()).filter(|v| !v.trim().is_empty());
+    let Some(raw) = read(STORAGE_KEY) else { return (fresh(), read(DAMAGED_KEY), true) };
+    match read_save(&raw) {
+        Some(s) => (s, read(DAMAGED_KEY), true),
+        None => {
+            let copied = store.as_ref().is_some_and(|s| s.set_item(DAMAGED_KEY, &raw).is_ok());
+            (fresh(), Some(raw), copied)
+        }
+    }
+}
+
+/// Trouble with the browser's storage, shared by the notices and Settings.
+#[derive(Clone, Copy)]
+struct Health {
+    /// A save that could not be read, kept until the player discards it.
+    damaged: RwSignal<Option<String>>,
+    /// Off while that save has nowhere else to go, so that nothing is written over it.
+    writable: RwSignal<bool>,
+    /// The latest change did not reach storage.
+    unsaved: RwSignal<bool>,
+}
+
+/// Says so when saved data could not be read, or a change could not be saved.
+fn notices(health: Health, state: RwSignal<State>, theme: RwSignal<menu::Theme>) -> impl IntoView {
+    let Health { damaged, writable, unsaved } = health;
+    let sure = RwSignal::new(false);
+    view! {
+        {move || unsaved.get().then(|| view! {
+            <div class="notice" role="alert">
+                <p>"Your latest changes could not be saved: this browser's storage is full or blocked. Export your settings to keep them."</p>
+                <div class="row">
+                    <a class="act" href=move || menu::export_url(state, theme) download="tenno-tracker-settings.json">"Export Settings"</a>
+                </div>
+            </div>
+        })}
+        {move || damaged.get().map(|raw| view! {
+            <div class="notice" role="alert">
+                <p>{move || if writable.get() {
+                    "Your saved data could not be read, so the tracker has started fresh. The old data is kept until you discard it."
+                } else {
+                    "Your saved data could not be read, and there is no room to keep a copy. Nothing new is saved until you start over, so download it first."
+                }}</p>
+                <div class="row">
+                    <a class="act" download="tenno-tracker-old-data.json"
+                        href=format!("data:application/json;charset=utf-8,{}", String::from(js_sys::encode_uri_component(&raw)))>"Download Old Data"</a>
+                    <button type="button" class="act danger" on:click=move |_| {
+                        if !sure.get_untracked() {
+                            sure.set(true);
+                            return;
+                        }
+                        sure.set(false);
+                        if let Some(s) = storage() {
+                            let _ = s.remove_item(DAMAGED_KEY);
+                        }
+                        damaged.set(None);
+                        writable.set(true);
+                    }>{move || match (sure.get(), writable.get()) {
+                        (true, _) => "Confirm: Discard It",
+                        (false, true) => "Discard Old Data",
+                        (false, false) => "Start Over",
+                    }}</button>
+                </div>
+            </div>
+        })}
+    }
 }
 
 fn key(g: &View_) -> String {
@@ -275,6 +359,16 @@ fn tally(g: &View_, s: &State, now: i64) -> (usize, usize) {
     let off = s.hidden_sections.contains(&key(g));
     let shown = g.items.iter().filter(|i| !off && !s.hidden.contains(&i.id) && !pledge::unpledged(s, &i.id) && !is_skipped(s, i, now));
     shown.fold((0, 0), |(d, t), i| (d + (s.done.get(&i.id) == Some(&period(i.reset, now))) as usize, t + 1))
+}
+
+/// Today's dailies as the lists show them: (done, total). A tick that carries over midnight, such as a
+/// Sortie's, still counts until that task resets.
+fn dailies(s: &State, now: i64) -> (usize, usize) {
+    groups(s)
+        .iter()
+        .filter(|g| g.tab == Tab::Daily)
+        .map(|g| tally(g, s, now))
+        .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
 }
 
 /// The weeklies on the list in `week`, leaving out hidden and skipped ones, and which are ticked.
@@ -312,6 +406,19 @@ fn baro_here(n: i64) -> bool {
         Some(b) if n < b.leaves => n >= b.arrives,
         _ => baro_leaves(n).is_some(),
     }
+}
+
+/// The countdown for the side bar, which has no room for Baro's relay or, days out, the minutes.
+fn short_timer(r: Reset, n: i64) -> String {
+    if r != Reset::Baro {
+        return timer(r, n);
+    }
+    let left = countdown(ends_at(r, n) - n);
+    let left = match left.split_once("h ") {
+        Some((days, _)) if days.contains('d') => format!("{days}h"),
+        _ => left,
+    };
+    format!("{} {left}", if baro_here(n) { "Leaves in" } else { "Arrives in" })
 }
 
 fn timer(r: Reset, n: i64) -> String {
@@ -370,7 +477,10 @@ fn sky() -> impl IntoView {
 
 #[component]
 fn App() -> impl IntoView {
-    let state = RwSignal::new(load());
+    let (loaded, damaged, writable) = load();
+    let state = RwSignal::new(loaded);
+    let health = Health { damaged: RwSignal::new(damaged), writable: RwSignal::new(writable), unsaved: RwSignal::new(false) };
+    provide_context(health);
     let now = RwSignal::new(now_ms());
     let show_hidden = RwSignal::new(false);
     provide_context(Pending(RwSignal::new(BTreeMap::new())));
@@ -434,9 +544,27 @@ fn App() -> impl IntoView {
     live::refresh();
     let _ = set_interval(live::refresh, Duration::from_secs(300));
     Effect::new(move |_| {
-        if let (Some(s), Ok(raw)) = (storage(), state.with(serde_json::to_string)) {
-            let _ = s.set_item(STORAGE_KEY, &raw);
+        if !health.writable.get() {
+            return;
         }
+        if let Ok(raw) = state.with(serde_json::to_string) {
+            let saved = storage().is_some_and(|s| s.set_item(STORAGE_KEY, &raw).is_ok());
+            if health.unsaved.get_untracked() == saved {
+                health.unsaved.set(!saved);
+            }
+        }
+    });
+    // Another tab saved something: take it up, so that this one does not write its older copy over it.
+    window_event_listener(leptos::ev::storage, move |ev| match ev.key().as_deref() {
+        Some(STORAGE_KEY) => {
+            if let Some(s) = ev.new_value().and_then(|raw| read_save(&raw)) {
+                now.set(now_ms());
+                state.set(s);
+            }
+        }
+        Some(menu::THEME_KEY) => theme.set(menu::Theme::parse(ev.new_value().as_deref())),
+        Some(DAMAGED_KEY) => health.damaged.set(ev.new_value()),
+        _ => {}
     });
 
     // A tick or skip from Baro's last visit is dropped once he has gone, so the task stays on show.
@@ -657,6 +785,7 @@ fn App() -> impl IntoView {
                         <menu::Summary state now />
                         <menu::Controls state theme />
                     </div>
+                    {notices(health, state, theme)}
                     <div class="board">
                     {board}
                     </div>
@@ -835,6 +964,7 @@ fn alert_card(
     let pending = expect_context::<Pending>();
     let key = alert_key(&a.id);
     let (key2, key4) = (key.clone(), key.clone());
+    let since = began(pending, leaving, key.clone(), key.clone());
     let id4 = a.id;
     let toggle = move |_| {
         // Unhiding is immediate; hiding waits, so it can be undone.
@@ -855,6 +985,7 @@ fn alert_card(
     view! {
         <li class="alert" class:fizzle=move || pending.get(&key2).is_some() class:gift=a.gift class:done=move || done.get() class:faded=move || hidden.get()
             class:leaving=move || !in_completed && leaving.with(|l| l.contains_key(&fading))
+            style:--since=move || delay(since.get())
             style:display=move || {
                 let gone = !in_completed && done.get() && !leaving.with(|l| l.contains_key(&fading2));
                 if gone || (hidden.get() && !show_hidden.get()) { "none" } else { "" }
@@ -894,10 +1025,11 @@ fn nav_link(
             class:active=move || ![COMPLETED, ALERTS].contains(&selected.get().as_str()) && current.with(|c| c.as_ref().is_some_and(|c| key(c) == k2))
             class:complete=move || { let (d, t) = counts.get(); t > 0 && d == t }
             class:faded=move || state.with(|s| section_off(s, &off))
+            class:wide={r == Reset::Baro}
             style:--p=move || { let (d, t) = counts.get(); format!("{}%", d * 100 / t.max(1)) }
             on:click=move |_| selected.set(k.clone())
         >
-            <span class="title">{title}<small>{move || if title == ROTATING { "Every 4 days".to_string() } else { timer(r, now.get()) }}</small></span>
+            <span class="title">{title}<small>{move || if title == ROTATING { "Every 4 days".to_string() } else { short_timer(r, now.get()) }}</small></span>
             <span class="left">{move || {
                 let (d, t) = counts.get();
                 if t > 0 && d == t { "✓".to_string() } else { format!("{} left", t - d) }
@@ -955,6 +1087,7 @@ fn row(
             let (hide_name, skip_name) = (name.clone(), name.clone());
             let passed = move || state.with(|s| is_skipped(s, &skip_item, now.get()));
             let (passed_row, passed_label, passed_title) = (passed.clone(), passed.clone(), passed.clone());
+            let id_for_time = id.clone();
             let (a, b, c, d, e, f) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone(), id);
             let done = move || state.with(|s| s.done.get(&a) == Some(&period(own, now.get())));
             let hidden = move || state.with(|s| s.hidden.contains(&b));
@@ -963,6 +1096,9 @@ fn row(
             let hidden_class2 = hidden.clone();
             let done_btn = done.clone();
             let pending = expect_context::<Pending>();
+            let since = began(pending, leaving, id_for_time.clone(), id_for_time);
+            // A removed custom task leaves the page a moment before it leaves the list, so the rows under it can glide up.
+            let removed = RwSignal::new(false);
             // Whether a tick sends this row into the one above, settled when it is ticked: only if that one is staying.
             let merging = RwSignal::new(false);
             let toggle = move |_| {
@@ -1015,14 +1151,22 @@ fn row(
                 }
                 let (d, e) = (d.clone(), e.clone());
                 pending.defer(key.clone(), false, move || {
-                    state.update(|s| {
-                        if custom {
-                            s.custom.retain(|t| t.0 != d);
-                            s.done.remove(&d);
-                        } else {
+                    if custom {
+                        removed.try_set(true);
+                        set_timeout(
+                            move || {
+                                state.update(|s| {
+                                    s.custom.retain(|t| t.0 != d);
+                                    s.done.remove(&d);
+                                })
+                            },
+                            GLIDE,
+                        );
+                    } else {
+                        state.update(|s| {
                             s.hidden.insert(e);
-                        }
-                    })
+                        });
+                    }
                 });
             };
             let skip = move |_| {
@@ -1045,13 +1189,14 @@ fn row(
                     class:slide=move || pending.get(&key4).is_some_and(|p| p.1)
                     class:done=done.clone() class:faded=hidden_class class:sub=sub class:tied=tied class:merging=move || merging.get() class:risen=move || risen.get() class:locked=locked class:swapping=swapping_this
                     title=move || locked().then_some("Available when Baro Ki'Teer is in a relay")
+                    style:--since=move || delay(since.get())
                     class:leaving=move || !in_completed && leaving.with(|l| l.contains_key(&f))
                     style:display={
                     let done = done.clone();
                     let id_ = f2.clone();
                     move || {
                         let gone = done() && !leaving.with(|l| l.contains_key(&id_));
-                        if !in_completed && (gone || passed_row() || (hidden() && !show_hidden.get()) || state.with(|s| pledge::unpledged(s, &other))) { "none" } else { "" }
+                        if removed.get() || !in_completed && (gone || passed_row() || (hidden() && !show_hidden.get()) || state.with(|s| pledge::unpledged(s, &other))) { "none" } else { "" }
                     }
                 }>
                     <label>
@@ -1160,6 +1305,39 @@ fn group(
 #[cfg(test)]
 mod section_tests {
     use super::*;
+
+    #[test]
+    fn the_side_bar_timer_is_short() {
+        let arrives = ends_at(Reset::Baro, 20_816 * MS_DAY);
+        let away = arrives - (3 * MS_DAY + 4 * MS_HOUR + 300_000);
+        assert_eq!(short_timer(Reset::Baro, away), "Arrives in 3d 04h");
+        assert_eq!(short_timer(Reset::Baro, arrives - 300_000), "Arrives in 00h 05m 00s");
+        assert_eq!(short_timer(Reset::Baro, arrives + MS_HOUR), "Leaves in 1d 23h");
+    }
+
+    #[test]
+    fn only_a_whole_save_is_read() {
+        for bad in ["", "{", "nonsense", "[]", "null", "{\"done\":7}"] {
+            assert!(read_save(bad).is_none(), "{bad}");
+        }
+        let mut s = fresh();
+        s.hidden.insert("login".into());
+        let back = read_save(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.hidden, s.hidden);
+        // Reading and writing again changes nothing, so two tabs do not keep answering each other.
+        assert_eq!(serde_json::to_string(&back).unwrap(), serde_json::to_string(&s).unwrap());
+    }
+
+    #[test]
+    fn a_sortie_done_last_evening_still_counts_today() {
+        let day = 20_815 * MS_DAY;
+        let mut s = fresh();
+        let (none, total) = dailies(&s, day);
+        assert!(none == 0 && total > 0);
+        s.done.insert("sortie".into(), period(Reset::Sortie, day - 4 * MS_HOUR));
+        assert_eq!(dailies(&s, day + MS_HOUR), (1, total));
+        assert_eq!(dailies(&s, day + 18 * MS_HOUR), (0, total));
+    }
 
     #[test]
     fn the_week_record_leaves_out_hidden_tasks() {

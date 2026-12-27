@@ -4,6 +4,26 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Tenno Tracker</title>
+  <script>
+    // Before anything is drawn, give the page the saved look, so that the wait for the app is not a black
+    // screen in light mode. The app sets the same things again once it has loaded.
+    (() => {
+      const root = document.documentElement;
+      const read = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
+      const choice = read("tennotracker-appearance");
+      const light = choice === "light" || (choice !== "dark" && !matchMedia("(prefers-color-scheme: dark)").matches);
+      root.setAttribute("data-theme", light ? "light" : "dark");
+      try {
+        const saved = JSON.parse(read("tennotracker-v1"));
+        if (!saved.tinted) return;
+        root.removeAttribute("data-mono");
+        if (saved.accent) {
+          root.setAttribute("style", `--hi-h:${Number(saved.accent[0])};--hi-c:${Math.min(Number(saved.accent[1]), 200) / 1000}`);
+          root.setAttribute("data-accent", "");
+        }
+      } catch {}
+    })();
+  </script>
   <link data-trunk rel="css" href="style.css" />
   <link data-trunk rel="copy-file" href="assets/favicon.svg" />
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
@@ -31,10 +51,36 @@
     (() => {
       const phone = matchMedia("(max-width: 760px)");
       const menu = () => document.querySelector("nav");
-      const open = (on) => {
-        menu().classList.toggle("open", on);
-        menu().querySelector(".sheet").setAttribute("aria-expanded", on);
-        if (on) menu().scrollTop = menu().scrollHeight;
+      let closing = null;
+      const isOpen = () => menu().classList.contains("open") && !closing;
+      const open = (on, atOnce) => {
+        const nav = menu();
+        if (!on && closing && !atOnce) return;
+        const was = isOpen();
+        closing?.cancel();
+        closing = null;
+        nav.classList.remove("closing");
+        nav.querySelector(".sheet").setAttribute("aria-expanded", on);
+        if (on) {
+          nav.classList.add("open");
+          nav.scrollTop = nav.scrollHeight;
+          return;
+        }
+        const tall = nav.offsetHeight;
+        nav.classList.remove("open");
+        if (!was || atOnce || still()) return;
+        // Shrink back into the bar, and only then take the sections away.
+        const short = nav.offsetHeight;
+        nav.classList.add("open", "closing");
+        closing = nav.animate([{ height: tall + "px" }, { height: short + "px" }],
+          { duration: 220, easing: "cubic-bezier(.4, 0, .2, 1)", fill: "forwards" });
+        const shrink = closing;
+        shrink.onfinish = () => {
+          if (closing !== shrink) return;
+          nav.classList.remove("open", "closing");
+          shrink.cancel();
+          closing = null;
+        };
       };
       // Changing section on a phone with an arrow: the old page slides out as the new one slides in beside it.
       // Everything under the counters moves together, so the two pages never cross.
@@ -93,11 +139,11 @@
         if (!phone.matches || !menu()) return;
         // A tap outside the open menu only closes it, so nothing underneath gets ticked by accident.
         if (!menu().contains(e.target)) {
-          if (menu().classList.contains("open")) { e.preventDefault(); e.stopPropagation(); open(false); }
+          if (isOpen()) { e.preventDefault(); e.stopPropagation(); open(false); }
           return;
         }
         const step = e.target.closest("[data-step]");
-        if (e.target.closest(".sheet")) open(!menu().classList.contains("open"));
+        if (e.target.closest(".sheet")) open(!isOpen());
         else if (step) {
           const all = [...menu().querySelectorAll(".navgroup button")];
           const at = all.findIndex((b) => b.classList.contains("active"));
@@ -109,7 +155,7 @@
           scrollTo(0, 0);
         }
       }, true);
-      addEventListener("keydown", (e) => { if (e.key === "Escape" && menu()?.classList.contains("open")) open(false); });
+      addEventListener("keydown", (e) => { if (e.key === "Escape" && menu() && isOpen()) open(false); });
       let from = null;
       addEventListener("touchstart", (e) => { from = e.target.closest?.(".dock") ? e.touches[0].clientY : null; }, { passive: true });
       addEventListener("touchend", (e) => {
@@ -121,7 +167,41 @@
       addEventListener("wheel", (e) => {
         if (phone.matches && e.target.closest?.(".dock")) open(true);
       }, { passive: true });
-      phone.addEventListener("change", () => menu() && open(false));
+      phone.addEventListener("change", () => menu() && open(false, true));
+    })();
+    // When a row leaves a list, whatever was under it glides into the space instead of jumping there.
+    (() => {
+      const gone = new Set();
+      const hid = /display:\s*none/;
+      let waiting = false;
+      const watch = new MutationObserver((changes) => {
+        for (const { target: el, oldValue } of changes) {
+          if (el.style?.display === "none" && !hid.test(oldValue ?? "") && el.matches(".board li, .board h3") && !el.closest(".ghost")) gone.add(el);
+        }
+        // Look once the app has finished making its changes, and before the screen is drawn.
+        if (gone.size && !waiting) { waiting = true; requestAnimationFrame(glide); }
+      });
+      const glide = () => {
+        waiting = false;
+        const left = [...gone].filter((el) => el.isConnected && el.style.display === "none");
+        gone.clear();
+        // The tau task's own swoop already carries the rows under it.
+        if (!left.length || still() || document.querySelector(".board li.risen")) return;
+        const rest = [...document.querySelectorAll(".board li, .board h3, .board .empty, .content > .tools, .content > .add, main > .version")]
+          .filter((el) => !left.includes(el));
+        // Put them back for a moment to see where everything was.
+        left.forEach((el) => (el.style.display = ""));
+        const before = rest.map((el) => el.getBoundingClientRect().top);
+        left.forEach((el) => (el.style.display = "none"));
+        watch.takeRecords();
+        rest.forEach((el, i) => {
+          if (!el.getClientRects().length) return;
+          const by = before[i] - el.getBoundingClientRect().top;
+          if (Math.abs(by) > 1) el.animate([{ translate: `0 ${by}px` }, { translate: "0 0" }],
+            { duration: 280, easing: "cubic-bezier(.22, .8, .24, 1)", composite: "add" });
+        });
+      };
+      watch.observe(document.documentElement, { subtree: true, attributeFilter: ["style"], attributeOldValue: true });
     })();
   </script>
 </head>

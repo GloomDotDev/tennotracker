@@ -4,6 +4,7 @@ use crate::reset::{MS_DAY, Reset, period};
 use crate::{State, hidden_ids, stats};
 use leptos::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
+use wasm_bindgen::JsCast;
 
 /// The daily calendar covers this many days, ending today.
 const PAST: i64 = 30;
@@ -91,10 +92,16 @@ fn level(show: Show, (done, total): (usize, usize), most: usize) -> usize {
 }
 
 /// The past month, oldest first. The calendar places the first one under its weekday.
-fn days(s: &State, today: i64) -> Vec<Cell> {
+fn days(s: &State, now: i64) -> Vec<Cell> {
     let hidden = hidden_ids(s);
+    let today = now.div_euclid(MS_DAY);
     (today - PAST + 1..=today)
-        .map(|day| Cell { day, tally: tally(&s.history, &hidden, day, today), future: false })
+        .map(|day| {
+            let kept = tally(&s.history, &hidden, day, today);
+            // Today is read from the lists, as the counter at the top is, so the two agree.
+            let tally = kept.map(|t| if day == today { crate::dailies(s, now) } else { t });
+            Cell { day, tally, future: false }
+        })
         .collect()
 }
 
@@ -197,6 +204,30 @@ fn week_calendar(cells: Vec<Cell>, month: i64, most: usize, show: Show, picked: 
     }
 }
 
+fn focused() -> Option<web_sys::Element> {
+    web_sys::window()?.document()?.active_element()
+}
+
+/// Moves to the next button in the box, going round at the ends, so focus cannot wander behind it.
+fn step_focus(inside: &web_sys::HtmlElement, backwards: bool) {
+    let Ok(found) = inside.query_selector_all("button:not(:disabled)") else { return };
+    // The calendar not on show is left out.
+    let shown: Vec<web_sys::HtmlElement> = (0..found.length())
+        .filter_map(|i| found.get(i)?.dyn_into::<web_sys::HtmlElement>().ok())
+        .filter(|e| e.offset_parent().is_some())
+        .collect();
+    let n = shown.len();
+    if n == 0 {
+        return;
+    }
+    let at = focused().and_then(|f| shown.iter().position(|e| e.is_same_node(Some(&f))));
+    let next = match at {
+        Some(i) => (i + if backwards { n - 1 } else { 1 }) % n,
+        None => if backwards { n - 1 } else { 0 },
+    };
+    let _ = shown[next].focus();
+}
+
 fn title(weekly: bool) -> &'static str {
     if weekly { "Weekly Trends" } else { "Daily Trends" }
 }
@@ -210,7 +241,10 @@ pub fn Heatmap(state: RwSignal<State>, now: RwSignal<i64>, open: RwSignal<bool>,
     let close_button = NodeRef::<leptos::html::Button>::new();
     // Redraw when the day changes or something is ticked, not every second.
     let today = Memo::new(move |_| now.get().div_euclid(MS_DAY));
-    let day_cells = Memo::new(move |_| state.with(|s| days(s, today.get())));
+    let day_cells = Memo::new(move |_| {
+        today.track();
+        state.with(|s| days(s, now.get_untracked()))
+    });
     let month = Memo::new(move |_| month_of(today.get()) - back.get());
     let week_cells = Memo::new(move |_| {
         let this_week = period(Reset::Weekly, now.get_untracked());
@@ -223,14 +257,42 @@ pub fn Heatmap(state: RwSignal<State>, now: RwSignal<i64>, open: RwSignal<bool>,
         state.with(|s| s.weeks.keys().next().map(|w| month_of(w * 7 + 4)))
             .unwrap_or_else(|| month_of(today.get()))
     });
-    Effect::new(move |_| {
-        if open.get() {
+    let dialog = NodeRef::<leptos::html::Div>::new();
+    // What had the keyboard before the box opened, to hand it back afterwards.
+    let opener = StoredValue::new_local(None::<web_sys::HtmlElement>);
+    Effect::new(move |was: Option<bool>| {
+        let is = open.get();
+        if is {
+            if was != Some(true) {
+                opener.set_value(focused().and_then(|e| e.dyn_into().ok()));
+            }
             picked.set(String::new());
             back.set(0);
             if let Some(b) = close_button.get() {
                 // After the box has become visible, or it cannot take focus.
                 request_animation_frame(move || { let _ = b.focus(); });
             }
+        } else if was == Some(true)
+            && let Some(e) = opener.get_value()
+        {
+            let _ = e.focus();
+        }
+        is
+    });
+    // Listened for on the window, so they work wherever the focus has got to.
+    window_event_listener(leptos::ev::keydown, move |ev| {
+        if !open.get_untracked() {
+            return;
+        }
+        match ev.key().as_str() {
+            "Escape" => open.set(false),
+            "Tab" => {
+                ev.prevent_default();
+                if let Some(d) = dialog.get_untracked() {
+                    step_focus(&d, ev.shift_key());
+                }
+            }
+            _ => {}
         }
     });
     let choice = move |value: Show, label: &'static str| {
@@ -244,9 +306,8 @@ pub fn Heatmap(state: RwSignal<State>, now: RwSignal<i64>, open: RwSignal<bool>,
         picked.set(String::new());
     };
     view! {
-        <div class="shade" class:open=move || open.get() on:click=move |_| open.set(false)
-            on:keydown=move |ev| if ev.key() == "Escape" { open.set(false) }>
-            <div class="trends" role="dialog" aria-modal="true" aria-label=move || title(weekly.get()) on:click=|ev| ev.stop_propagation()>
+        <div class="shade" class:open=move || open.get() on:click=move |_| open.set(false)>
+            <div class="trends" node_ref=dialog role="dialog" aria-modal="true" aria-label=move || title(weekly.get()) on:click=|ev| ev.stop_propagation()>
                 <div class="trendhead">
                     <h2>{move || title(weekly.get())}</h2>
                     <button type="button" class="act" node_ref=close_button on:click=move |_| open.set(false)>"Close"</button>
@@ -310,7 +371,7 @@ mod tests {
 
     #[test]
     fn calendars() {
-        let past = days(&State::default(), 20_813);
+        let past = days(&State::default(), 20_813 * MS_DAY);
         assert_eq!((past.len(), past[0].day, past[29].day), (30, 20_784, 20_813));
         // December 2026 starts on a Tuesday and takes five rows; the week of 28 December is still to come on the 26th.
         let rows = weeks(&State::default(), 2026 * 12 + 11, (20_813 - 4) / 7);
