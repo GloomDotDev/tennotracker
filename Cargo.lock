@@ -1378,7 +1378,7 @@ dependencies = [
 
 [[package]]
 name = "tennotracker"
-version = "1.1.5"
+version = "1.1.6"
 dependencies = [
  "js-sys",
  "leptos",

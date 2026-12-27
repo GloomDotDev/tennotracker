@@ -11,25 +11,25 @@
 :root {
   color-scheme: dark;
   --accent: #5d4f8c;
-  --page: color-mix(in oklab, var(--accent) 20%, #08080a);
-  --page-ink: #f7f7f8;
-  --page-mute: color-mix(in oklab, var(--accent) 25%, #c4c4c8);
-  --face: linear-gradient(180deg, rgb(255 255 255 / .025), rgb(255 255 255 / 0) 40%), color-mix(in oklab, color-mix(in oklab, var(--accent) 15%, #010102) 96%, transparent);
+  --page: color-mix(in oklab, var(--accent) 20%, #090909);
+  --page-ink: #f7f7f7;
+  --page-mute: color-mix(in oklab, var(--accent) 25%, #c5c5c5);
+  --face: linear-gradient(180deg, rgb(255 255 255 / .025), rgb(255 255 255 / 0) 40%), color-mix(in oklab, color-mix(in oklab, var(--accent) 15%, #010101) 96%, transparent);
   --item: linear-gradient(180deg, rgb(255 255 255 / .025), rgb(255 255 255 / 0) 40%), color-mix(in oklab, color-mix(in oklab, var(--accent) 12%, #000) 97%, transparent);
-  --panel-a: color-mix(in oklab, color-mix(in oklab, var(--accent) 15%, #010102) 96%, transparent);
+  --panel-a: color-mix(in oklab, color-mix(in oklab, var(--accent) 15%, #010101) 96%, transparent);
   --panel-b: color-mix(in oklab, color-mix(in oklab, var(--accent) 8%, #000) 96%, transparent);
-  --well: color-mix(in oklab, color-mix(in oklab, var(--accent) 30%, #040406) 94%, transparent);
+  --well: color-mix(in oklab, color-mix(in oklab, var(--accent) 30%, #050505) 94%, transparent);
   --solid: color-mix(in oklab, color-mix(in oklab, var(--accent) 14%, #000) 86%, transparent);
   --rim: color-mix(in oklab, var(--accent) 65%, rgb(255 255 255 / .28));
   --side: color-mix(in oklab, var(--accent) 16%, #000);
   --hi: color-mix(in oklab, var(--accent) 35%, rgb(255 255 255 / .2));
   --glint: color-mix(in oklab, var(--accent) 55%, rgb(255 255 255 / .34));
   --drop: rgb(0 0 0 / .8);
-  --ink: #f7f7f8;
-  --mute: color-mix(in oklab, var(--accent) 25%, #c4c4c8);
+  --ink: #f7f7f7;
+  --mute: color-mix(in oklab, var(--accent) 25%, #c5c5c5);
   --gloss: transparent;
   --deep: color-mix(in oklab, var(--accent) 75%, #000);
-  --soft: color-mix(in oklab, var(--accent) 35%, #ececf0);
+  --soft: color-mix(in oklab, var(--accent) 35%, #ededed);
   --line: color-mix(in oklab, var(--accent) 55%, rgb(255 255 255 / .16));
   --time: var(--soft);
   --shade: #000;
@@ -46,22 +46,22 @@
 /* Light mode turns everything over: a pale sky with dark stars, white glass and dark text. */
 :root[data-theme="light"] {
   color-scheme: light;
-  --page: color-mix(in oklab, var(--accent) 14%, #e2e2e6);
-  --page-ink: #0b0b0d;
-  --page-mute: #141416;
-  --face: linear-gradient(180deg, #fff, rgb(255 255 255 / 0) 60%), color-mix(in oklab, var(--accent) 4%, #fcfcfd);
+  --page: color-mix(in oklab, var(--accent) 14%, #e3e3e3);
+  --page-ink: #0c0c0c;
+  --page-mute: #151515;
+  --face: linear-gradient(180deg, #fff, rgb(255 255 255 / 0) 60%), color-mix(in oklab, var(--accent) 4%, #fcfcfc);
   --item: var(--face);
-  --panel-a: color-mix(in oklab, var(--accent) 4%, #fcfcfd);
-  --panel-b: color-mix(in oklab, var(--accent) 7%, #f6f6f8);
-  --well: color-mix(in oklab, color-mix(in oklab, var(--accent) 30%, #e2e2e6) 90%, transparent);
+  --panel-a: color-mix(in oklab, var(--accent) 4%, #fcfcfc);
+  --panel-b: color-mix(in oklab, var(--accent) 7%, #f7f7f7);
+  --well: color-mix(in oklab, color-mix(in oklab, var(--accent) 30%, #e3e3e3) 90%, transparent);
   --solid: color-mix(in oklab, color-mix(in oklab, var(--accent) 7%, #fff) 88%, transparent);
   --rim: color-mix(in oklab, var(--accent) 55%, rgb(0 0 0 / .45));
-  --side: color-mix(in oklab, var(--accent) 45%, #a9a9b0);
+  --side: color-mix(in oklab, var(--accent) 45%, #ababab);
   --hi: #fff;
   --glint: #fff;
   --drop: color-mix(in oklab, var(--accent) 40%, rgb(0 0 0 / .28));
-  --ink: #0b0b0d;
-  --mute: #1f1f23;
+  --ink: #0c0c0c;
+  --mute: #202020;
   --gloss: transparent;
   --deep: color-mix(in oklab, var(--accent) 30%, #fff);
   --soft: color-mix(in oklab, var(--accent) 70%, #000);
@@ -76,8 +76,9 @@
 }
 /* The chosen highlight colour carries through the sky and every surface. */
 :root[data-accent] { --accent: oklch(0.5 var(--hi-c) var(--hi-h)); }
-/* Black and White: a grey highlight, and a filter on the root so no hue survives anywhere. */
-:root[data-mono] { --accent: #606060; filter: grayscale(1); }
+/* Black and White: a grey highlight. No filter on the page, which would soften the lettering. */
+:root[data-mono] { --accent: #606060; }
+:root[data-mono] .danger { border-color: var(--soft); }
 * { box-sizing: border-box; }
 html { background: var(--page); }
 body { margin: 0; min-height: 100vh; color: var(--ink); font: .9375rem/1.4 Inter, system-ui, sans-serif; }
@@ -108,7 +109,7 @@ li::after, .summary > div::after, .themes::after, .icon::after, .titleline span:
 
 /* Side bar */
 nav { display: flex; flex-direction: column; gap: 6px; padding: 12px 8px; margin-bottom: 7px; border-radius: var(--card); color: var(--ink);
-  background: linear-gradient(180deg, var(--panel-a), var(--panel-b)); border: 1px solid var(--rim); text-shadow: 0 1px 1px var(--shade);
+  background: linear-gradient(180deg, var(--panel-a), var(--panel-b)); border: 1px solid var(--rim);
   box-shadow: 0 0 0 1px var(--glint), inset 0 1px 0 var(--hi), 0 8px 0 var(--side), 0 24px 30px -6px var(--drop); }
 h1 { display: flex; align-items: center; gap: 9px; font-size: 1.25rem; font-weight: 700; letter-spacing: -.02em; padding: 0 10px 4px; }
 .logo { flex: none; width: 30px; height: 30px; }
@@ -183,8 +184,7 @@ fieldset label { display: flex; gap: 10px; align-items: center; padding: 3px 0; 
 
 /* Task list */
 .titleline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-.boardhead h2 { color: var(--page-ink); font-size: 2.5rem; font-weight: 700; line-height: 1; letter-spacing: -.035em;
-  text-shadow: 0 2px 10px var(--shade); }
+.boardhead h2 { color: var(--page-ink); font-size: 2.5rem; font-weight: 700; line-height: 1; letter-spacing: -.035em; }
 .titleline span { padding: 3px 10px; font-size: .75rem; font-weight: 600; color: var(--ink); background: var(--panel-a); border: 1px solid var(--rim); border-radius: var(--radius); box-shadow: var(--raised); font-variant-numeric: tabular-nums; }
 .boardhead p { display: flex; align-items: center; gap: 12px; margin: 8px 0 12px; font-size: .85rem; font-weight: 600; color: var(--page-mute); }
 h3 { margin: 12px 0 8px; font-size: .9rem; color: var(--page-ink); }
@@ -205,7 +205,7 @@ legend label { padding: 0; }
 li label { display: flex; align-items: center; gap: 11px; min-width: 0; min-height: 40px; padding: 5px 10px 5px 10px; cursor: pointer; }
 li label:has(:focus-visible) { outline: 2px solid var(--soft); outline-offset: -3px; border-radius: var(--card); }
 .text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-width: 0; }
-.name { font-size: .9375rem; line-height: 1.3; font-weight: 600; text-shadow: 0 1px 0 var(--gloss); }
+.name { font-size: .9375rem; line-height: 1.3; font-weight: 600; }
 .until { color: var(--mute); font-size: .7rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
 li.done .name { color: var(--mute); text-decoration: line-through; }
 .ticks { display: flex; flex: none; gap: 5px; }
@@ -243,7 +243,7 @@ li.alert .text { flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
 li.alert.gift { border-color: var(--soft); box-shadow: 0 0 0 1px var(--soft), var(--raised); }
 .reward { font-size: .85rem; font-weight: 600; }
 .reward:empty { display: none; }
-nav button.news .left { padding: 1px 7px; border-radius: 99px; background: var(--ink); color: var(--page); text-shadow: none; }
+nav button.news .left { padding: 1px 7px; border-radius: 99px; background: var(--ink); color: var(--page); }
 
 /* Fading a ticked task before it moves to Completed */
 li.leaving { animation: leave 5s ease-in forwards; }
