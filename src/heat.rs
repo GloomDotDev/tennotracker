@@ -5,10 +5,12 @@ use crate::{State, hidden_ids, stats, uncounted};
 use leptos::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Calendar columns of days, and squares of weeks.
-const DAY_WEEKS: i64 = 18;
-const WEEKS: i64 = 26;
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/// The daily calendar covers this many days, ending today.
+const PAST: i64 = 30;
+const MONTHS: [&str; 12] = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Show {
@@ -16,29 +18,59 @@ enum Show {
     Activity,
 }
 
-/// One square. `None` means there is nothing to report: before tracking began, or still to come.
+/// One day or one week. `tally` is `None` when there is nothing to report: before tracking began, or still to come.
 #[derive(Clone, PartialEq)]
 struct Cell {
-    /// First day of the square, as a day number since 1970-01-01.
+    /// The day, or a week's Monday, as a day number since 1970-01-01.
     day: i64,
     /// (ticked, on the list)
     tally: Option<(usize, usize)>,
     future: bool,
 }
 
-/// Month (0 to 11) and day of the month of a day number.
-fn month_day(day: i64) -> (usize, i64) {
+/// Year, month (0 to 11) and day of the month of a day number.
+fn civil(day: i64) -> (i64, usize, i64) {
     let z = day + 719_468;
+    let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
-    (((mp + 2) % 12) as usize, doy - (153 * mp + 2) / 5 + 1)
+    let month = ((mp + 2) % 12) as usize;
+    (era * 400 + yoe + i64::from(month < 2), month, doy - (153 * mp + 2) / 5 + 1)
+}
+
+/// Months counted from year 0, so that stepping back and forth is plain arithmetic.
+fn month_of(day: i64) -> i64 {
+    let (y, m, _) = civil(day);
+    y * 12 + m as i64
+}
+
+/// The Monday on or before `day`. Day 4 (5 January 1970) was a Monday.
+fn monday(day: i64) -> i64 {
+    day - (day - 4).rem_euclid(7)
+}
+
+/// The first and last day of a month.
+fn month_bounds(month: i64) -> (i64, i64) {
+    // Start near the month's beginning, then step to it.
+    let mut first = (month - 1970 * 12) * 30_437 / 1000;
+    while month_of(first) >= month {
+        first -= 1;
+    }
+    while month_of(first) < month {
+        first += 1;
+    }
+    let mut last = first + 27;
+    while month_of(last + 1) == month {
+        last += 1;
+    }
+    (first, last)
 }
 
 fn date(day: i64) -> String {
-    let (m, d) = month_day(day);
-    format!("{d} {}", MONTHS[m])
+    let (_, m, d) = civil(day);
+    format!("{d} {}", &MONTHS[m][..3])
 }
 
 /// What happened in one period since tracking began. A period never opened has nothing ticked.
@@ -52,28 +84,41 @@ fn tally(history: &BTreeMap<i64, stats::Day>, hidden: &BTreeSet<String>, at: i64
     Some((shown.iter().filter(|id| record.done.contains(**id)).count(), shown.len()))
 }
 
-/// Shade 0 to 4: the share done, or the ticks against the busiest square on show.
+/// Shade 0 to 4: the share done, or the ticks against the busiest one on show.
 fn level(show: Show, (done, total): (usize, usize), most: usize) -> usize {
     let of = if show == Show::Rate { total } else { most };
     if done == 0 || of == 0 { 0 } else { (done * 4).div_ceil(of).min(4) }
 }
 
-/// Monday-first columns of days, ending with the week that holds `today`.
+/// The past month, oldest first. The calendar places the first one under its weekday.
 fn days(s: &State, today: i64) -> Vec<Cell> {
     let hidden = uncounted(s);
-    // Day 4 (5 January 1970) was a Monday.
-    let monday = today - (today - 4).rem_euclid(7);
-    let start = monday - (DAY_WEEKS - 1) * 7;
-    (start..start + DAY_WEEKS * 7)
-        .map(|day| Cell { day, tally: tally(&s.history, &hidden, day, today), future: day > today })
+    (today - PAST + 1..=today)
+        .map(|day| Cell { day, tally: tally(&s.history, &hidden, day, today), future: false })
         .collect()
 }
 
-fn weeks(s: &State, week: i64) -> Vec<Cell> {
+/// Every week that has a day in `month`, one for each row of its calendar.
+fn weeks(s: &State, month: i64, this_week: i64) -> Vec<Cell> {
     let hidden = hidden_ids(s);
-    (week - WEEKS + 1..=week)
-        .map(|w| Cell { day: w * 7 + 4, tally: tally(&s.weeks, &hidden, w, week), future: false })
+    let (first, last) = month_bounds(month);
+    (monday(first)..=last)
+        .step_by(7)
+        .map(|day| {
+            let week = (day - 4).div_euclid(7);
+            Cell { day, tally: tally(&s.weeks, &hidden, week, this_week), future: week > this_week }
+        })
         .collect()
+}
+
+/// The most ticked in any one week so far, so that months are shaded on the same scale.
+fn busiest_week(s: &State) -> usize {
+    let hidden = hidden_ids(s);
+    s.weeks.values().map(|w| w.done.iter().filter(|id| !hidden.contains(*id)).count()).max().unwrap_or(0)
+}
+
+fn percent((done, total): (usize, usize)) -> usize {
+    (done * 200 + total) / (total * 2).max(1)
 }
 
 fn describe(c: &Cell, weekly: bool) -> String {
@@ -81,29 +126,75 @@ fn describe(c: &Cell, weekly: bool) -> String {
     match c.tally {
         None => format!("{when}: no data"),
         Some((_, 0)) => format!("{when}: nothing recorded"),
-        Some((done, total)) => format!("{when}: {done} of {total} done ({}%)", (done * 200 + total) / (total * 2)),
+        Some(t @ (done, total)) => format!("{when}: {done} of {total} done ({}%)", percent(t)),
     }
 }
 
-fn squares(cells: Vec<Cell>, show: Show, weekly: bool, picked: RwSignal<String>) -> impl IntoView {
+fn shade(c: &Cell, show: Show, most: usize) -> String {
+    c.tally.map_or("none".to_string(), |t| format!("l{}", level(show, t, most)))
+}
+
+fn weekday_names() -> impl IntoView {
+    ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(|d| view! { <span class="weekday">{d}</span> })
+}
+
+/// A month calendar of the past 30 days.
+fn day_calendar(cells: Vec<Cell>, show: Show, picked: RwSignal<String>) -> impl IntoView {
     let most = cells.iter().filter_map(|c| c.tally).map(|t| t.0).max().unwrap_or(0);
-    cells
+    let lead = cells.first().map_or(0, |c| c.day - monday(c.day));
+    let squares = cells
         .into_iter()
         .map(|c| {
-            if c.future {
-                return view! { <span class="cell future"></span> }.into_any();
-            }
-            let text = describe(&c, weekly);
-            let class = c.tally.map_or("cell none".to_string(), |t| format!("cell l{}", level(show, t, most)));
-            let (tip, label) = (text.clone(), text.clone());
+            let text = describe(&c, false);
+            let class = format!("cell {}", shade(&c, show, most));
+            let (tip, label, hover) = (text.clone(), text.clone(), text.clone());
             view! {
                 <button type="button" class=class title=tip aria-label=label
                     on:click=move |_| picked.set(text.clone())
-                    on:mouseenter={let text = describe(&c, weekly); move |_| picked.set(text.clone())}></button>
+                    on:mouseenter=move |_| picked.set(hover.clone())>{civil(c.day).2}</button>
+            }
+        })
+        .collect_view();
+    view! {
+        {weekday_names()}
+        {(0..lead).map(|_| view! { <span></span> }).collect_view()}
+        {squares}
+    }
+}
+
+/// One month's calendar with each week shaded as a whole.
+fn week_calendar(cells: Vec<Cell>, month: i64, most: usize, show: Show, picked: RwSignal<String>) -> impl IntoView {
+    let rows = cells
+        .into_iter()
+        .map(|c| {
+            let dates = (c.day..c.day + 7)
+                .map(|d| view! { <span class:outside={month_of(d) != month}>{civil(d).2}</span> })
+                .collect_view();
+            let figure = match c.tally {
+                Some(t @ (done, total)) if total > 0 => {
+                    if show == Show::Rate { format!("{}%", percent(t)) } else { done.to_string() }
+                }
+                _ => String::new(),
+            };
+            let inside = view! { {dates}<span class="figure">{figure}</span> };
+            if c.future {
+                return view! { <div class="week future">{inside}</div> }.into_any();
+            }
+            let text = describe(&c, true);
+            let class = format!("week cell {}", shade(&c, show, most));
+            let (tip, label, hover) = (text.clone(), text.clone(), text.clone());
+            view! {
+                <button type="button" class=class title=tip aria-label=label
+                    on:click=move |_| picked.set(text.clone())
+                    on:mouseenter=move |_| picked.set(hover.clone())>{inside}</button>
             }
             .into_any()
         })
-        .collect_view()
+        .collect_view();
+    view! {
+        <div class="week names">{weekday_names()}<span class="weekday">{if show == Show::Rate { "Rate" } else { "Ticked" }}</span></div>
+        {rows}
+    }
 }
 
 fn title(weekly: bool) -> &'static str {
@@ -114,44 +205,43 @@ fn title(weekly: bool) -> &'static str {
 pub fn Heatmap(state: RwSignal<State>, now: RwSignal<i64>, open: RwSignal<bool>, weekly: RwSignal<bool>) -> impl IntoView {
     let show = RwSignal::new(Show::Rate);
     let picked = RwSignal::new(String::new());
+    // How many months before this one the weekly calendar is showing.
+    let back = RwSignal::new(0i64);
     let close_button = NodeRef::<leptos::html::Button>::new();
     // Redraw when the day changes or something is ticked, not every second.
-    let day_cells = Memo::new(move |_| {
-        let today = now.get().div_euclid(MS_DAY);
-        state.with(|s| days(s, today))
-    });
+    let today = Memo::new(move |_| now.get().div_euclid(MS_DAY));
+    let day_cells = Memo::new(move |_| state.with(|s| days(s, today.get())));
+    let month = Memo::new(move |_| month_of(today.get()) - back.get());
     let week_cells = Memo::new(move |_| {
-        let week = period(Reset::Weekly, now.get());
-        state.with(|s| weeks(s, week))
+        let this_week = period(Reset::Weekly, now.get_untracked());
+        // Read the day too, so that a new week shows up when it starts.
+        today.track();
+        state.with(|s| weeks(s, month.get(), this_week))
+    });
+    // The earliest month with anything saved: there is nothing to page to before it.
+    let oldest = Memo::new(move |_| {
+        state.with(|s| s.weeks.keys().next().map(|w| month_of(w * 7 + 4)))
+            .unwrap_or_else(|| month_of(today.get()))
     });
     Effect::new(move |_| {
         if open.get() {
             picked.set(String::new());
+            back.set(0);
             if let Some(b) = close_button.get() {
                 // After the box has become visible, or it cannot take focus.
                 request_animation_frame(move || { let _ = b.focus(); });
             }
         }
     });
-    // Month names above the column in which each month starts.
-    let months = move || {
-        let mut last = 12;
-        day_cells.with(|c| {
-            c.chunks(7)
-                .map(|week| {
-                    let (m, _) = month_day(week[0].day);
-                    let name = if m == last { "" } else { MONTHS[m] };
-                    last = m;
-                    view! { <span>{name}</span> }
-                })
-                .collect_view()
-        })
-    };
     let choice = move |value: Show, label: &'static str| {
         view! {
             <button type="button" aria-pressed=move || (show.get() == value).to_string()
                 on:click=move |_| show.set(value)>{label}</button>
         }
+    };
+    let step = move |by: i64| {
+        back.update(|b| *b += by);
+        picked.set(String::new());
     };
     view! {
         <div class="shade" class:open=move || open.get() on:click=move |_| open.set(false)
@@ -166,13 +256,22 @@ pub fn Heatmap(state: RwSignal<State>, now: RwSignal<i64>, open: RwSignal<bool>,
                     {choice(Show::Activity, "Activity")}
                 </div>
                 // Both stay in the page; only the one that was asked for shows.
-                <div class="calendar" style:display=move || if weekly.get() { "none" } else { "" }>
-                    <div class="months" aria-hidden="true">{months}</div>
-                    <div class="names" aria-hidden="true"><span>"Mon"</span><span></span><span>"Wed"</span><span></span><span>"Fri"</span><span></span><span></span></div>
-                    <div class="days">{move || squares(day_cells.get(), show.get(), false, picked)}</div>
+                <div style:display=move || if weekly.get() { "none" } else { "" }>
+                    <p class="span">{move || format!("{} to {}", date(today.get() - PAST + 1), date(today.get()))}</p>
+                    <div class="days">{move || day_calendar(day_cells.get(), show.get(), picked)}</div>
                 </div>
-                <div class="weeks" style:display=move || if weekly.get() { "" } else { "none" }>
-                    {move || squares(week_cells.get(), show.get(), true, picked)}
+                <div style:display=move || if weekly.get() { "" } else { "none" }>
+                    <div class="pager">
+                        <button type="button" class="act" aria-label="Previous month"
+                            prop:disabled=move || month.get() <= oldest.get() on:click=move |_| step(1)>"‹"</button>
+                        <p class="span" aria-live="polite">{move || {
+                            let m = month.get();
+                            format!("{} {}", MONTHS[m.rem_euclid(12) as usize], m.div_euclid(12))
+                        }}</p>
+                        <button type="button" class="act" aria-label="Next month"
+                            prop:disabled=move || back.get() == 0 on:click=move |_| step(-1)>"›"</button>
+                    </div>
+                    <div class="weeks">{move || week_calendar(week_cells.get(), month.get(), state.with(busiest_week), show.get(), picked)}</div>
                 </div>
                 <div class="key" aria-hidden="true">
                     <span>{move || if show.get() == Show::Rate { "0%" } else { "Fewer ticks" }}</span>
@@ -197,14 +296,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dates_and_weekdays() {
-        assert_eq!(date(0), "1 Jan");
-        assert_eq!(date(20_812), "25 Dec");
-        assert_eq!(date(20_819), "1 Jan");
-        let cells = days(&State::default(), 20_813);
-        // Columns start on Monday, and Saturday's column runs on into Sunday.
-        assert_eq!((cells.len(), (cells[0].day - 4) % 7), (126, 0));
-        assert_eq!(cells.iter().filter(|c| c.future).count(), 1);
+    fn dates_and_months() {
+        assert_eq!((date(0), date(20_812), date(20_819)), ("1 Jan".into(), "25 Dec".into(), "1 Jan".into()));
+        assert_eq!(civil(20_819), (2027, 0, 1));
+        // February of a leap year, and a year's last month.
+        let feb = month_of(21_215);
+        assert_eq!((feb.rem_euclid(12), month_bounds(feb).1 - month_bounds(feb).0 + 1), (1, 29));
+        for m in 2020 * 12..2040 * 12 {
+            let (first, last) = month_bounds(m);
+            assert_eq!((civil(first).2, month_of(first), month_of(last), month_of(last + 1)), (1, m, m, m + 1));
+        }
+    }
+
+    #[test]
+    fn calendars() {
+        let past = days(&State::default(), 20_813);
+        assert_eq!((past.len(), past[0].day, past[29].day), (30, 20_784, 20_813));
+        // December 2026 starts on a Tuesday and takes five rows; the week of 28 December is still to come on the 26th.
+        let rows = weeks(&State::default(), 2026 * 12 + 11, (20_813 - 4) / 7);
+        assert_eq!(rows.len(), 5);
+        assert!(rows.iter().all(|c| (c.day - 4) % 7 == 0));
+        assert_eq!(rows.iter().filter(|c| c.future).count(), 1);
     }
 
     #[test]
