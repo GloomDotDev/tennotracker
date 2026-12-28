@@ -104,7 +104,7 @@ button { cursor: pointer; }
 @keyframes twinkle { 0%, 100% { opacity: var(--low); } 50% { opacity: 1; } }
 
 /* Frosted glass, so the stars show softly through each surface. */
-nav, li, .summary > div, .themes, .icon, .panel, .add input, .add > button, .pick, .choices, .titleline span {
+nav, li, .summary > div, .themes, .icon, .panel, .add input, .search input, .add > button, .pick, .choices, .titleline span {
   -webkit-backdrop-filter: var(--glass); backdrop-filter: var(--glass); }
 /* Liquid glass edge: a ring that is thickest to the eye where light would catch, and fades out along the sides. */
 .summary > div, .themes, .icon, .titleline span, .add > button, .pick { position: relative; }
@@ -112,6 +112,17 @@ li::after, .summary > div::after, .themes::after, .icon::after, .titleline span:
   content: ""; position: absolute; inset: -1px; padding: 1.5px; border-radius: inherit; background: var(--lens); pointer-events: none;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
 .tick, nav button.active { position: relative; }
+
+/* Search, over every daily and weekly section. */
+.search { position: relative; display: flex; align-items: center; margin-bottom: 14px; color: var(--ink); }
+.search input[type="search"] { flex: 1; min-width: 0; padding: 0 38px; }
+.search input::-webkit-search-cancel-button { display: none; }
+.magnify { position: absolute; left: 13px; z-index: 1; display: flex; color: var(--mute); pointer-events: none; }
+.search button { position: absolute; right: 4px; z-index: 1; width: 28px; height: 28px; padding: 0; line-height: 1; font-size: 1.2rem; background: none; border: 0; border-radius: 50%; cursor: pointer; }
+/* No section is the one on show while the matches are. */
+nav.searching button.active { background: transparent; border-color: transparent; box-shadow: none; }
+nav.searching button.active::after { content: none; }
+nav.searching button.active small, nav.searching button.active .left { color: var(--mute); }
 
 /* Side bar */
 nav { display: flex; flex-direction: column; gap: 6px; padding: 12px 8px; margin-bottom: 7px; border-radius: var(--card); color: var(--ink);
@@ -177,7 +188,7 @@ dd { margin: 0; font-size: var(--fs-l); font-weight: 700; font-variant-numeric: 
 .panel p { margin: 4px 0 8px; color: var(--mute); font-size: var(--fs-m); }
 .panel p:empty { display: none; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
-.act, .add button, .add input { height: var(--control); border: 1px solid var(--rim); border-radius: var(--radius); background: var(--face); padding: 0 12px; }
+.act, .add button, .add input, .search input { height: var(--control); border: 1px solid var(--rim); border-radius: var(--radius); background: var(--face); padding: 0 12px; }
 .act, .add > button, .pick { box-shadow: var(--raised); font-weight: 600; font-size: var(--fs-m); }
 .act { position: relative; display: inline-flex; align-items: center; color: inherit; text-decoration: none; cursor: pointer; }
 .act:focus-within { outline: 2px solid var(--soft); }
@@ -460,6 +471,10 @@ li.swapping { flex-wrap: wrap; z-index: 2; }
   dd { font-size: var(--fs-l); }
 
   .boardhead h2 { font-size: 1.9rem; }
+  .search { margin-bottom: 12px; }
+  .search input { height: 40px; font-size: 16px; text-align: center; }
+  .search button { width: 36px; height: 36px; right: 2px; }
+  nav.searching button.active { border-color: var(--line); }
   ul { justify-items: stretch; }
   li label { flex: 1; min-height: 48px; }
   li.sub label { min-height: 44px; }

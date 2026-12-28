@@ -4,6 +4,7 @@ mod pledge;
 mod live;
 mod menu;
 mod reset;
+mod search;
 mod stats;
 mod tasks;
 
@@ -537,6 +538,9 @@ fn App() -> impl IntoView {
         }
     });
     let selected = RwSignal::new(String::from("Daily/General"));
+    // What is typed in the search box. While there is something, the board shows the matches.
+    let query = RwSignal::new(String::new());
+    let searching = Memo::new(move |_| query.with(|q| !q.trim().is_empty()));
     // An open swap menu does not follow to another section and back.
     Effect::new(move |_| {
         selected.track();
@@ -647,6 +651,7 @@ fn App() -> impl IntoView {
             s.hidden_sections.remove(if w { "Weekly/My Tasks" } else { "Daily/My Tasks" });
         });
         selected.set(if w { "Weekly/My Tasks" } else { "Daily/My Tasks" }.into());
+        query.set(String::new());
         name.set(String::new());
     };
 
@@ -656,7 +661,7 @@ fn App() -> impl IntoView {
             .map(|(tab, heading)| {
                 let links: Vec<_> = listed.get().into_iter().filter(|g| g.tab == tab).collect();
                 (!links.is_empty()).then(|| {
-                    let links = links.into_iter().map(|g| nav_link(g, state, now, selected, current)).collect_view();
+                    let links = links.into_iter().map(|g| nav_link(g, state, now, selected, current, query)).collect_view();
                     view! { <div class="navgroup"><h2>{heading}</h2>{links}</div> }
                 })
             })
@@ -692,6 +697,9 @@ fn App() -> impl IntoView {
         }
     });
     let board = move || {
+        if searching.get() {
+            return search::page(query, state, now, show_hidden, leaving).into_any();
+        }
         if selected.get() == ALERTS {
             return alerts_page(alerts, state, now, show_hidden, leaving).into_any();
         }
@@ -749,12 +757,12 @@ fn App() -> impl IntoView {
         {sky()}
         <main>
             <div class="layout">
-                <nav aria-label="Task lists">
+                <nav aria-label="Task lists" class:searching=move || searching.get()>
                     <h1><span class="logo" inner_html=include_str!("../assets/logo.svg")></span>"Tenno Tracker"</h1>
                     {nav}
                     <div class="navgroup">
                         <button class:active=move || selected.get() == ALERTS class:news=move || { unseen.get() > 0 }
-                            on:click=move |_| selected.set(ALERTS.into())>
+                            on:click=move |_| { query.set(String::new()); selected.set(ALERTS.into()) }>
                             <span class="title">{ALERTS}</span>
                             <span class="left">{move || match (unseen.get(), alerts.with(|v| state.with(|s| v.as_ref().map(|v| v.iter().filter(|a| !s.hidden_alerts.contains(&a.id) && !s.done_alerts.contains(&a.id)).count())))) {
                                 (0, Some(n)) => n.to_string(),
@@ -762,7 +770,8 @@ fn App() -> impl IntoView {
                                 (n, _) => format!("{n} new"),
                             }}</span>
                         </button>
-                        <button class:active=move || selected.get() == COMPLETED on:click=move |_| selected.set(COMPLETED.into())>
+                        <button class:active=move || selected.get() == COMPLETED
+                            on:click=move |_| { query.set(String::new()); selected.set(COMPLETED.into()) }>
                             <span class="title">{COMPLETED}</span>
                             <span class="left">{total}</span>
                         </button>
@@ -772,6 +781,7 @@ fn App() -> impl IntoView {
                         <button type="button" data-step="-1" aria-label="Previous section">"‹"</button>
                         <button type="button" class="sheet" class:news=move || { unseen.get() > 0 } aria-expanded="false">
                             <span class="now">{move || match selected.get() {
+                                _ if searching.get() => "Search".to_string(),
                                 s if s == ALERTS || s == COMPLETED => s,
                                 _ => current.get().map_or_else(|| "Menu".to_string(), |g| g.title.to_string()),
                             }}</span>
@@ -788,6 +798,7 @@ fn App() -> impl IntoView {
                         <menu::Controls state theme />
                     </div>
                     {notices(health, state, theme)}
+                    {search::field(query)}
                     <div class="board">
                     {board}
                     </div>
@@ -1017,6 +1028,7 @@ fn nav_link(
     now: RwSignal<i64>,
     selected: RwSignal<String>,
     current: Memo<Option<View_>>,
+    query: RwSignal<String>,
 ) -> impl IntoView {
     let k = key(&g);
     let (k2, title, r) = (k.clone(), g.title, g.reset);
@@ -1029,7 +1041,7 @@ fn nav_link(
             class:faded=move || state.with(|s| section_off(s, &off))
             class:wide={r == Reset::Baro}
             style:--p=move || { let (d, t) = counts.get(); format!("{}%", d * 100 / t.max(1)) }
-            on:click=move |_| selected.set(k.clone())
+            on:click=move |_| { query.set(String::new()); selected.set(k.clone()) }
         >
             <span class="title">{title}<small>{move || if title == ROTATING { "Every 4 days".to_string() } else { short_timer(r, now.get()) }}</small></span>
             <span class="left">{move || {
