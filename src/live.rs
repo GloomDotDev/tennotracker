@@ -3,13 +3,17 @@
 //! (see .github/workflows/feed.yml). If that fails too, the built-in clocks are used.
 
 use crate::alerts::{self, Alert};
+use leptos::prelude::set_timeout;
 use serde::Deserialize;
 use std::cell::RefCell;
+use std::time::Duration;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
 const API: &str = "https://api.warframestat.us/pc";
 const BACKUP: &str = "https://raw.githubusercontent.com/GloomDotDev/tennotracker/feed/feed.json";
+/// How long a service may take to answer before it is given up on.
+const PATIENCE: Duration = Duration::from_secs(8);
 /// The copy's source updates about once a day. Older than this, something has stopped.
 const BACKUP_MAX_AGE: i64 = 36 * 3_600_000;
 
@@ -50,6 +54,8 @@ pub struct Live {
     pub failed: bool,
     /// Whether the alerts on show came from the backup copy.
     pub backup: bool,
+    /// When the feed was last asked.
+    pub tried: i64,
 }
 
 thread_local! {
@@ -66,6 +72,10 @@ async fn text(url: &str) -> Option<String> {
     // Skip the browser's cache, so that asking again really asks the feed.
     let fresh = web_sys::RequestInit::new();
     fresh.set_cache(web_sys::RequestCache::NoStore);
+    let give_up = web_sys::AbortController::new().ok()?;
+    fresh.set_signal(Some(&give_up.signal()));
+    // Aborting a request that has finished does nothing, so the timer is left to run out.
+    set_timeout(move || give_up.abort(), PATIENCE);
     let response: web_sys::Response = JsFuture::from(window.fetch_with_str_and_init(url, &fresh))
         .await
         .ok()?
@@ -99,6 +109,7 @@ async fn event(path: &str, copy: &mut Option<Option<Copy>>, part: fn(&Copy) -> &
 
 /// Asks for alerts and records how it went.
 pub async fn check_alerts() {
+    LIVE.with(|l| l.borrow_mut().tried = js_sys::Date::now() as i64);
     let read = |t: &str| alerts::parse(t, millis);
     let mut found = text(&format!("{API}/alerts?language=en")).await.and_then(|t| read(&t)).map(|a| (a, js_sys::Date::now() as i64, false));
     if found.is_none() {

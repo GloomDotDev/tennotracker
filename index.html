@@ -4,6 +4,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Tenno Tracker</title>
+  <meta name="theme-color" content="#141414" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Tenno Tracker" />
   <script>
     // Before anything is drawn, give the page the saved look, so that the wait for the app is not a black
     // screen in light mode. The app sets the same things again once it has loaded.
@@ -15,6 +19,8 @@
       root.setAttribute("data-theme", light ? "light" : "dark");
       try {
         const saved = JSON.parse(read("tennotracker-v1"));
+        if (saved.still) root.setAttribute("data-still", "");
+        if (saved.stars_off) root.setAttribute("data-nostars", "");
         if (!saved.tinted) return;
         root.removeAttribute("data-mono");
         if (saved.accent) {
@@ -28,7 +34,78 @@
   <link data-trunk rel="copy-file" href="assets/favicon.svg" />
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <link data-trunk rel="copy-dir" href="assets/fonts" />
+  <link data-trunk rel="copy-dir" href="assets/icons" />
+  <link data-trunk rel="copy-file" href="assets/manifest.webmanifest" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link data-trunk rel="rust" data-wasm-opt="z" />
+  <script>
+    // Home screen, offline use and notifications. The app calls these (see src/app.rs).
+    (() => {
+      // Keeps the files for offline use. Without it, as in a private window, the page works as before.
+      navigator.serviceWorker?.register("sw.js").catch(() => {});
+      // The browser's own bar follows the light or dark look.
+      const root = document.documentElement;
+      const bar = () => document.querySelector("meta[name=theme-color]")
+        .setAttribute("content", root.getAttribute("data-theme") === "light" ? "#d0d0d0" : "#141414");
+      new MutationObserver(bar).observe(root, { attributeFilter: ["data-theme"] });
+      bar();
+
+      let offer = null;
+      const changed = () => dispatchEvent(new Event("tenno-app"));
+      addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); offer = e; changed(); });
+      addEventListener("appinstalled", () => { offer = null; changed(); });
+      const installed = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+      const apple = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      const KEY = "tennotracker-push";
+      const saved = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
+      const worker = () => Promise.race([navigator.serviceWorker.ready,
+        new Promise((_, fail) => setTimeout(() => fail(new Error("no service worker")), 10000))]);
+
+      window.tennoApp = {
+        // "installed", "button" (the browser offers it), "apple" or "menu".
+        install: () => installed() ? "installed" : offer ? "button" : apple() ? "apple" : "menu",
+        prompt: () => { offer?.prompt(); offer = null; changed(); },
+        // "on", "ask", "blocked", "home" (iPhone and iPad need the home screen first) or "none".
+        notices: () => !("Notification" in window) ? (apple() && !installed() ? "home" : "none")
+          : Notification.permission === "granted" ? "on" : Notification.permission === "denied" ? "blocked" : "ask",
+        allow: async () => { try { await Notification.requestPermission(); } catch {} changed(); },
+        notify: async (title, body, tag) => {
+          const active = (await navigator.serviceWorker?.getRegistration())?.active;
+          if (active) active.postMessage({ notice: { title, body, tag } });
+          else try { new Notification(title, { body, tag }); } catch {}
+        },
+        // The code that lets the GitHub job push to this device: where to send, and the key to sign with.
+        code: async (kinds) => {
+          const push = (await worker()).pushManager;
+          let subscription = await push.getSubscription();
+          let kept = saved();
+          if (!subscription || kept?.endpoint !== subscription.endpoint) {
+            const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"]);
+            const key = (await crypto.subtle.exportKey("jwk", pair.privateKey)).d;
+            await subscription?.unsubscribe();
+            subscription = await push.subscribe({ userVisibleOnly: true,
+              applicationServerKey: await crypto.subtle.exportKey("raw", pair.publicKey) });
+            kept = { key, endpoint: subscription.endpoint };
+          }
+          localStorage.setItem(KEY, JSON.stringify({ ...kept, kinds }));
+          return JSON.stringify({ subscription: subscription.toJSON(), key: kept.key, kinds: kinds.split(",").filter(Boolean) });
+        },
+        // The kinds in the last code made here, or nothing if none has been.
+        coded: () => saved()?.kinds,
+        copy: (text) => navigator.clipboard.writeText(text),
+        forget: async () => {
+          try {
+            localStorage.removeItem(KEY);
+            await (await (await navigator.serviceWorker?.getRegistration())?.pushManager.getSubscription())?.unsubscribe();
+          } catch {}
+          changed();
+        },
+      };
+      // Permission can be changed in the browser's own settings while the page is away.
+      addEventListener("visibilitychange", () => { if (!document.hidden) changed(); });
+    })();
+  </script>
   <script>
     // Animations are left out when the device asks for less motion, or they are switched off in Settings.
     const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.hasAttribute("data-still");
@@ -47,6 +124,15 @@
       if (card && hit.matches("label, input[type=checkbox]")) press(card, .012);
       else if (!hit.matches("input[type=checkbox]")) press(hit, hit.offsetWidth > 120 ? .01 : .04);
     }, true);
+    // Set while the phone's swipe is drawing a change of section itself.
+    let swiped = false;
+    // The page fades in once the app has drawn it.
+    new MutationObserver((_, watch) => {
+      const page = document.querySelector("main");
+      if (!page) return;
+      watch.disconnect();
+      if (!still()) page.animate([{ opacity: 0, offset: 0 }], { duration: 320, easing: "ease-out" });
+    }).observe(document.documentElement, { childList: true, subtree: true });
     // On phones the menu is a bar at the bottom. Tap it or swipe up on it to open every section.
     (() => {
       const phone = matchMedia("(max-width: 760px)");
@@ -90,6 +176,7 @@
         const dir = way;
         way = 0;
         if (to.classList.contains("active") || still()) return;
+        swiped = true;
         document.querySelector(".ghost")?.remove();
         const parts = pieces();
         parts.forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
@@ -169,14 +256,91 @@
       }, { passive: true });
       phone.addEventListener("change", () => menu() && open(false, true));
     })();
-    // When a row leaves a list, whatever was under it glides into the space instead of jumping there.
+    // Changes in the lists are drawn as movement rather than jumps. What a press changes is compared before
+    // and after: rows glide to their new places, newcomers fade in, leavers fade out and another page rises
+    // into view. When a row leaves by itself, at the end of its fade, the rows under it glide up.
     (() => {
+      const WHAT = ".pinned li, .pinhead, .board li, .board h3, .board .empty, .board .pledge, .board .swap, .board .change, .content > .tools, .content > .add, .choices, main > .version";
+      const MOVE = { duration: 280, easing: "cubic-bezier(.22, .8, .24, 1)" };
+      let before = null;
+      // Which page is showing: its heading, and the menu entry that is on.
+      const where = () => {
+        const on = document.querySelector("nav button.active");
+        return `${document.querySelector(".board h2")?.textContent}|${on?.parentElement.querySelector("h2")?.textContent}|${on?.querySelector(".title")?.firstChild?.textContent}`;
+      };
+      // Everything on screen, each known by its heading and name, so that it is found again in a rebuilt list.
+      const snapshot = () => {
+        const seen = new Map(), all = new Map();
+        for (const el of document.querySelectorAll(WHAT)) {
+          if (!el.getClientRects().length) continue;
+          let name = el.classList[0] ?? el.tagName;
+          if (el.matches("li")) {
+            const above = el.parentElement.previousElementSibling;
+            name = `li|${above?.matches("h3") ? above.textContent : ""}|${el.querySelector(".name")?.textContent}|${el.querySelector(".reward")?.textContent}`;
+          } else if (el.matches("h3")) name = `h3|${el.textContent}`;
+          const nth = seen.get(name) ?? 0;
+          seen.set(name, nth + 1);
+          all.set(`${name}|${nth}`, { el, box: el.getBoundingClientRect() });
+        }
+        return all;
+      };
+      const settle = (el) => el.getAnimations().forEach((a) => a.id === "flow" && a.cancel());
+      const flow = (el, frames, how) => { el.animate(frames, how).id = "flow"; };
+      // A still copy of something that has gone, fading where it was.
+      const leave = (el, box) => {
+        const copy = el.cloneNode(true);
+        copy.inert = true;
+        copy.setAttribute("aria-hidden", "true");
+        copy.classList.add("leaver");
+        Object.assign(copy.style, { display: "", position: "fixed", margin: "0", left: `${box.left}px`, top: `${box.top}px`,
+          width: `${box.width}px`, height: `${box.height}px`, animation: "none", pointerEvents: "none", zIndex: 4 });
+        document.querySelector("main").append(copy);
+        copy.animate([{ opacity: .7 }, { opacity: 0, scale: .97 }], { duration: 180, easing: "ease-out", fill: "forwards" })
+          .finished.finally(() => copy.remove());
+      };
+      const play = () => {
+        const was = before;
+        before = null;
+        const drawn = swiped;
+        swiped = false;
+        const board = document.querySelector(".board");
+        if (!was || drawn || still() || !board) return;
+        if (where() !== was.where) {
+          settle(board);
+          flow(board, [{ opacity: 0, translate: "0 10px", offset: 0 }], { duration: 240, easing: "ease-out" });
+          return;
+        }
+        if (board.querySelector("li.risen")) return;
+        document.querySelectorAll(WHAT).forEach(settle);
+        const now = snapshot();
+        for (const [key, { el, box }] of now) {
+          const old = was.all.get(key);
+          if (!old) {
+            if (!el.matches(".fold, .choices")) flow(el, [{ opacity: 0, translate: "0 -6px", offset: 0 }], { duration: 260, easing: "ease-out" });
+          } else if (Math.abs(old.box.top - box.top) > 1) {
+            flow(el, [{ translate: `0 ${old.box.top - box.top}px` }, { translate: "0 0" }], { ...MOVE, composite: "add" });
+          }
+        }
+        for (const [key, { el, box }] of was.all) {
+          if (!now.has(key) && el.matches("li, .swap, .pledge, .choices")) leave(el, box);
+        }
+      };
+      const note = () => {
+        if (before || still() || !document.querySelector(".board")) return;
+        before = { where: where(), all: snapshot() };
+        requestAnimationFrame(play);
+      };
+      addEventListener("click", note, true);
+      addEventListener("input", note, true);
+      addEventListener("keydown", (e) => { if (e.key === "Escape") note(); }, true);
       const gone = new Set();
       const hid = /display:\s*none/;
       let waiting = false;
       const watch = new MutationObserver((changes) => {
+        // A press is being drawn already.
+        if (before) return;
         for (const { target: el, oldValue } of changes) {
-          if (el.style?.display === "none" && !hid.test(oldValue ?? "") && el.matches(".board li, .board h3") && !el.closest(".ghost")) gone.add(el);
+          if (el.style?.display === "none" && !hid.test(oldValue ?? "") && el.matches(".pinned li, .board li, .board h3") && !el.closest(".ghost")) gone.add(el);
         }
         // Look once the app has finished making its changes, and before the screen is drawn.
         if (gone.size && !waiting) { waiting = true; requestAnimationFrame(glide); }
@@ -187,7 +351,7 @@
         gone.clear();
         // The tau task's own swoop already carries the rows under it.
         if (!left.length || still() || document.querySelector(".board li.risen")) return;
-        const rest = [...document.querySelectorAll(".board li, .board h3, .board .empty, .content > .tools, .content > .add, main > .version")]
+        const rest = [...document.querySelectorAll(".pinned li, .board li, .board h3, .board .empty, .content > .tools, .content > .add, main > .version")]
           .filter((el) => !left.includes(el));
         // Put them back for a moment to see where everything was.
         left.forEach((el) => (el.style.display = ""));
@@ -202,6 +366,38 @@
         });
       };
       watch.observe(document.documentElement, { subtree: true, attributeFilter: ["style"], attributeOldValue: true });
+    })();
+    // The keyboard keeps its place. When the row it was on leaves, or its list is drawn again, focus goes to
+    // that row's Undo, or the same control on it, or else the box of the row now in its place.
+    (() => {
+      let place = null;
+      const rows = () => [...document.querySelectorAll(".pinned li, .board li")].filter((li) => li.getClientRects().length);
+      const known = (li) => `${li.querySelector(".name")?.textContent}|${li.querySelector(".reward")?.textContent}`;
+      const remember = (el) => {
+        const li = el?.closest?.(".pinned li, .board li");
+        if (!li) return (place = null);
+        // On Undo, hold on to the control that was used before it, to go back there.
+        const was = el.matches(".undo") && place?.key === known(li) ? place : null;
+        place = { el, at: rows().indexOf(li), key: known(li), box: was ? was.box : el.matches("input"), label: was ? was.label : el.getAttribute("aria-label") };
+      };
+      // Only for the keyboard: a press with a mouse or a finger leaves focus where the browser puts it.
+      addEventListener("focusin", (e) => (e.target.matches(":focus-visible") ? remember(e.target) : (place = null)));
+      addEventListener("keydown", (e) => { if (e.key === " " || e.key === "Enter") remember(document.activeElement); }, true);
+      addEventListener("pointerdown", () => (place = null), true);
+      const restore = () => {
+        if (!place) return;
+        const { el, at, key, box, label } = place;
+        if (el.isConnected && el.getClientRects().length) return;
+        if (document.activeElement !== el && document.activeElement !== document.body) return;
+        const list = rows();
+        const row = list.find((li) => known(li) === key) ?? list[Math.min(Math.max(at, 0), list.length - 1)];
+        if (!row) return;
+        const same = !box && label && [...row.querySelectorAll("button")].find((b) => b.getClientRects().length && b.getAttribute("aria-label") === label);
+        const to = row.querySelector(".undo") ?? (same || row.querySelector("input:not(:disabled)"));
+        to?.focus();
+      };
+      new MutationObserver(() => place && requestAnimationFrame(restore))
+        .observe(document.documentElement, { subtree: true, childList: true, attributeFilter: ["style", "class"] });
     })();
   </script>
 </head>

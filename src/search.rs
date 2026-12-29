@@ -1,6 +1,6 @@
 //! Searching every daily and weekly section at once.
 
-use crate::{Item, Leaving, State, Tab, View_, groups, is_skipped, key, period, pledge, row};
+use crate::{Item, Leaving, Place, State, Tab, View_, groups, is_skipped, key, period, pledge, row};
 use leptos::{html, prelude::*};
 
 /// Smaller steps and the task each hangs under, so that a step is never found without it.
@@ -20,8 +20,10 @@ fn matches(query: &str, name: &str, section: &str) -> bool {
 /// hidden on its own is kept, and its row does the hiding.
 fn find(s: &State, query: &str, show_hidden: bool) -> Vec<View_> {
     let mut out = groups(s);
-    out.retain(|g| g.tab != Tab::Other && (show_hidden || !s.hidden_sections.contains(&key(g))));
+    out.retain(|g| g.tab != Tab::Other);
     for g in &mut out {
+        // Starred tasks are in sight under Priority even when their section is hidden.
+        let off = !show_hidden && s.hidden_sections.contains(&key(g));
         let mut found: Vec<String> =
             g.items.iter().filter(|i| matches(query, &i.name, g.title)).map(|i| i.id.clone()).collect();
         for (step, under) in STEPS {
@@ -29,7 +31,7 @@ fn find(s: &State, query: &str, show_hidden: bool) -> Vec<View_> {
                 found.push(under.to_string());
             }
         }
-        g.items.retain(|i| found.contains(&i.id) && !pledge::unpledged(s, &i.id));
+        g.items.retain(|i| found.contains(&i.id) && !pledge::unpledged(s, &i.id) && (!off || s.starred.contains(&i.id)));
     }
     out.retain(|g| !g.items.is_empty());
     out
@@ -112,7 +114,7 @@ pub fn page(
                 state.with(|s| items.iter().all(|i| put_away(s, i, t) || (s.hidden.contains(&i.id) && !show_hidden.get())))
             };
             let rows = g.items.into_iter()
-                .map(|i| row(i, r, daily, false, state, now, show_hidden, leaving))
+                .map(|i| row(i, r, daily, Place::Search, state, now, show_hidden, leaving))
                 .collect_view();
             view! { <h3 style:display=move || if empty() { "none" } else { "" }>{heading}</h3><ul>{rows}</ul> }
         })
@@ -124,7 +126,7 @@ pub fn page(
             let mut rows = Vec::new();
             for g in v {
                 for i in g.items {
-                    rows.push(row(i, g.reset, g.tab == Tab::Daily, true, state, now, show_hidden, leaving));
+                    rows.push(row(i, g.reset, g.tab == Tab::Daily, Place::Done, state, now, show_hidden, leaving));
                 }
             }
             view! { <h3>"Done or Skipped"</h3><ul>{rows}</ul> }

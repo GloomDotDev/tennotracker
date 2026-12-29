@@ -5,4 +5,4 @@ public_url = "./"
 [[hooks]]
 stage = "post_build"
 command = "python3"
-command_arguments = ["csp.py"]
+command_arguments = ["postbuild.py"]

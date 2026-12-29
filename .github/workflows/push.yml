@@ -1,0 +1,59 @@
+name: Push notices
+
+# Sends reset, Baro and alert notices to the devices whose setup codes are saved as the secrets
+# PUSH_DEVICE_1 to PUSH_DEVICE_3 (Settings, Secrets and variables, Actions). The codes are made in the
+# site's own Settings. See push/send.py. "Run workflow" sends a test notice to check the setup.
+on:
+  schedule:
+    - cron: "4-59/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: Send a test notice to every device
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency: push-notices
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      # With no device saved, every step is skipped.
+      SET_UP: ${{ secrets.PUSH_DEVICE_1 != '' || secrets.PUSH_DEVICE_2 != '' || secrets.PUSH_DEVICE_3 != '' }}
+    steps:
+      - uses: actions/checkout@v5
+        if: env.SET_UP == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        if: env.SET_UP == 'true'
+        with:
+          python-version: "3.12"
+      # Exact versions, checked against their fingerprints: this job holds the setup codes.
+      - if: env.SET_UP == 'true'
+        run: pip install --require-hashes -r push/requirements.txt
+      # What has been announced already. Kept in the cache, so the job needs no way to write to the repository.
+      - uses: actions/cache/restore@v5
+        if: env.SET_UP == 'true'
+        with:
+          path: state
+          key: push-state-${{ github.run_id }}
+          restore-keys: push-state-
+      - id: send
+        if: env.SET_UP == 'true'
+        run: python push/send.py state/state.json
+        env:
+          PUSH_DEVICE_1: ${{ secrets.PUSH_DEVICE_1 }}
+          PUSH_DEVICE_2: ${{ secrets.PUSH_DEVICE_2 }}
+          PUSH_DEVICE_3: ${{ secrets.PUSH_DEVICE_3 }}
+          TEST: ${{ inputs.test }}
+      - uses: actions/cache/save@v5
+        if: steps.send.outputs.changed == 'true'
+        with:
+          path: state
+          key: push-state-${{ github.run_id }}

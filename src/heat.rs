@@ -125,7 +125,7 @@ fn busiest_week(s: &State) -> usize {
 }
 
 fn percent((done, total): (usize, usize)) -> usize {
-    (done * 200 + total) / (total * 2).max(1)
+    stats::percent(done, total)
 }
 
 fn describe(c: &Cell, weekly: bool) -> String {

@@ -25,6 +25,11 @@ impl Day {
     }
 }
 
+/// `done` out of `total` as a whole percentage, rounded to the nearest. Nothing out of nothing is 0.
+pub fn percent(done: usize, total: usize) -> usize {
+    (done * 200 + total) / (total * 2).max(1)
+}
+
 /// Mean share done, in percent, over up to `window` earlier periods (days or weeks) since tracking
 /// began. A task only counts in the periods where it was on the list, so bringing a hidden task
 /// back does not mark it as missed for the time it was away.
@@ -99,6 +104,11 @@ mod tests {
         // Task 3 was on the list for week 1, then hidden for weeks 2 and 3, and is now back.
         let h = BTreeMap::from([(1, day(4, 4)), (2, day(3, 3)), (3, day(3, 3))]);
         assert_eq!(average(&h, &BTreeSet::new(), 4, 8), Some(100));
+    }
+
+    #[test]
+    fn percentages_round_to_the_nearest() {
+        assert_eq!((percent(0, 0), percent(1, 3), percent(2, 3), percent(1, 200), percent(5, 5)), (0, 33, 67, 1, 100));
     }
 
     #[test]
