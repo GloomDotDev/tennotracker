@@ -2,7 +2,7 @@
 <html lang="en" data-mono>
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-Py/F8bL41uk9DnVKY0yzGD+cOcZD9kO3f22ggOdS4DY=' 'sha256-bTxsxzZhewS15PlYGuZXlQzKIYL4REdC0jleP2nzULI=' 'sha256-6o4lQNxa+IPWCsduEioTIJcZNkL9p+OSFXfjee+hb9U=' 'sha256-uT2qJPiiL3AdB5BdmnDU+7dG9u56HKJ7kR9VxA87NFA='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.warframestat.us https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-Py/F8bL41uk9DnVKY0yzGD+cOcZD9kO3f22ggOdS4DY=' 'sha256-LpAW7eBHDI9P4JOTr+Zc1Het9mCQ/ZLepLLo+8NvIPU=' 'sha256-6o4lQNxa+IPWCsduEioTIJcZNkL9p+OSFXfjee+hb9U=' 'sha256-A8rLP3FcZTLE/KdeL0t4Mxr1KPdYyV7k7aK0bdE1OAw=' 'sha256-5p5bqIchi3fNZuDE5iaJZaeVJR7zXrBR0aUljKh4BUg='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.warframestat.us https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Tenno Tracker</title>
   <meta name="theme-color" content="#141414" />
@@ -31,7 +31,7 @@
       } catch {}
     })();
   </script>
-  <link rel="stylesheet" href="./style-5a45d831476c0aea.css" integrity="sha384-4qYYRCM0NBkSnobIbRDwYdv7Y+Xc7DqaI/A+ZibBkXWCuSEkx7OAf769U+F4L+H7"/>
+  <link rel="stylesheet" href="./style-ad6d3782311eee60.css" integrity="sha384-HayiCaGiUIBr5tvcV7VNUfxKs9LG0/hao6qVNq7PdFHuMz0AU5GEniCJjHgt9OWN"/>
   
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   
@@ -41,14 +41,14 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   
 <script type="module">
-import init, * as bindings from './tennotracker-521e4338a97cd065.js';
+import init, * as bindings from './tennotracker-740a36d97354bf41.js';
 
 window.wasmBindings = bindings;
 
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: './tennotracker-62e6e987ad228d3e_bg.wasm' });
+    wasm = await init({ module_or_path: './tennotracker-c21d7a3598c5a7ba_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -96,6 +96,8 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
     // A slight press on whatever was clicked. Small controls dip a little further than big ones.
     // It uses `scale`, so it sits on top of any movement the element already has.
     addEventListener("click", (e) => {
+      // A countdown only tells the time. It is not a control: it neither ticks the row it sits in nor moves.
+      if (e.target.closest?.("li:not(.alert) .until, .titleline span")) return e.preventDefault();
       if (still()) return;
       const hit = e.target.closest?.("button, a.act, label, input, .wheel, .summary > div");
       // The theme toggle is left alone: shrunk inside its own box, it looks squashed.
@@ -117,41 +119,141 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       watch.disconnect();
       if (!still()) page.animate([{ opacity: 0, offset: 0 }], { duration: 320, easing: "ease-out" });
     }).observe(document.documentElement, { childList: true, subtree: true });
-    // On phones the menu is a bar at the bottom. Tap it or swipe up on it to open every section.
+    // On phones the menu is a bar at the bottom. Tap it, or drag it up, to open every section.
     (() => {
       const phone = matchMedia("(max-width: 760px)");
       const menu = () => document.querySelector("nav");
-      let closing = null;
-      const isOpen = () => menu().classList.contains("open") && !closing;
-      const open = (on, atOnce) => {
-        const nav = menu();
-        if (!on && closing && !atOnce) return;
-        const was = isOpen();
-        closing?.cancel();
-        closing = null;
+      // The sheet slides up as one piece behind the bar, which never moves. Only `transform` and `opacity`
+      // change while it does, so nothing is laid out or painted afresh from one frame to the next.
+      // `tall` is how far it has to go, and `by` how far it still is from fully open.
+      let runs = [], veil = null, tall = 0, turn = 0;
+      const isOpen = () => menu().classList.contains("open") && !menu().classList.contains("closing");
+      // Marks the list while part of it is still out of sight below.
+      const more = (list) => list.classList.toggle("more", list.scrollTop + list.clientHeight < list.scrollHeight - 2);
+      addEventListener("scroll", (e) => { if (e.target.classList?.contains("menubody")) more(e.target); }, { capture: true, passive: true });
+      const sheet = () => [menu().querySelector(".plate"), menu().querySelector(".menubody")];
+      const place = (by) => {
+        for (const el of sheet()) el.style.transform = `translateY(${by}px)`;
+        veil.style.opacity = 1 - by / tall;
+      };
+      const expanded = (on) => menu().querySelector(".sheet").setAttribute("aria-expanded", on);
+      // Lays the whole menu out, ready to move from wherever it is, and says how far down that is.
+      const raise = () => {
+        const nav = menu(), list = sheet()[1], up = nav.classList.contains("open");
+        // Read before the movement is stopped, so that turning round part-way does not jump.
+        const at = up ? new DOMMatrixReadOnly(getComputedStyle(list).transform).m42 : null;
+        runs.forEach((a) => a.cancel());
+        runs = [];
+        nav.classList.add("open", "moving");
+        document.documentElement.classList.add("menu-up");
         nav.classList.remove("closing");
-        nav.querySelector(".sheet").setAttribute("aria-expanded", on);
+        if (!up) list.scrollTop = 0;
+        tall = nav.querySelector(".drawer").offsetHeight;
+        if (!veil) {
+          veil = document.createElement("div");
+          veil.className = "veil";
+          veil.setAttribute("aria-hidden", "true");
+          document.body.append(veil);
+        }
+        veil.style.pointerEvents = "";
+        place(at ?? tall);
+        more(list);
+        return at ?? tall;
+      };
+      // Leaves it fully open or fully shut, with nothing held over from the movement.
+      const rest = (on) => {
+        runs.forEach((a) => a.cancel());
+        runs = [];
+        for (const el of sheet()) el.style.transform = "";
+        menu().classList.remove("moving", "closing");
         if (on) {
-          nav.classList.add("open");
-          nav.scrollTop = nav.scrollHeight;
+          veil.style.opacity = "";
           return;
         }
-        const tall = nav.offsetHeight;
-        nav.classList.remove("open");
-        if (!was || atOnce || still()) return;
-        // Shrink back into the bar, and only then take the sections away.
-        const short = nav.offsetHeight;
-        nav.classList.add("open", "closing");
-        closing = nav.animate([{ height: tall + "px" }, { height: short + "px" }],
-          { duration: 220, easing: "cubic-bezier(.4, 0, .2, 1)", fill: "forwards" });
-        const shrink = closing;
-        shrink.onfinish = () => {
-          if (closing !== shrink) return;
-          nav.classList.remove("open", "closing");
-          shrink.cancel();
-          closing = null;
-        };
+        menu().classList.remove("open");
+        document.documentElement.classList.remove("menu-up");
+        veil?.remove();
+        veil = null;
       };
+      const slide = (on, by, ms) => {
+        const to = on ? 0 : tall;
+        expanded(on);
+        menu().classList.toggle("closing", !on);
+        // While it fades away, taps go through to the page.
+        veil.style.pointerEvents = on ? "" : "none";
+        const timing = { duration: ms, easing: "cubic-bezier(.32, .72, 0, 1)", fill: "forwards" };
+        const way = [{ transform: `translateY(${by}px)` }, { transform: `translateY(${to}px)` }];
+        runs = [...sheet().map((el) => el.animate(way, timing)),
+          veil.animate([{ opacity: 1 - by / tall }, { opacity: 1 - to / tall }], timing)];
+        const first = runs[0];
+        first.finished.then(() => runs[0] === first && rest(on), () => {});
+      };
+      const open = (on, atOnce) => {
+        const nav = menu();
+        if ((on === isOpen() && !atOnce) || (!on && !nav.classList.contains("open"))) return;
+        const mine = ++turn;
+        if (atOnce || still()) {
+          expanded(on);
+          if (on) raise();
+          rest(on);
+          return;
+        }
+        const from = raise();
+        expanded(on);
+        if (!on) return slide(false, from, 280);
+        // The first drawing of the tiles is the slow one. It is done out of sight, before anything moves.
+        requestAnimationFrame(() => requestAnimationFrame(() => turn === mine && slide(true, from, 380)));
+      };
+      // A finger on the bar takes hold of the sheet: up to open it, down to shut it.
+      let drag = null, dragged = false;
+      addEventListener("touchstart", (e) => {
+        dragged = false;
+        const y = e.touches[0].clientY;
+        drag = phone.matches && menu() && e.touches.length === 1 && e.target.closest?.(".dock") ? { at: y, y, t: e.timeStamp, v: 0 } : null;
+      }, { passive: true });
+      addEventListener("touchmove", (e) => {
+        if (!drag || still()) return;
+        const y = e.touches[0].clientY, dt = e.timeStamp - drag.t;
+        if (drag.from === undefined) {
+          const way = y - drag.at;
+          if (Math.abs(way) < 8 || (way < 0) === isOpen()) return;
+          turn++;
+          drag.from = raise();
+          drag.at = y;
+          dragged = true;
+        }
+        if (dt > 0) drag.v = drag.v * .2 + ((y - drag.y) / dt) * .8;
+        drag.y = y;
+        drag.t = e.timeStamp;
+        drag.by = Math.min(tall, Math.max(0, drag.from + y - drag.at));
+        place(drag.by);
+      }, { passive: true });
+      const drop = (e) => {
+        const held = drag;
+        drag = null;
+        if (!held) return;
+        // Only the click that may come straight after a drag is swallowed, not a later one.
+        setTimeout(() => (dragged = false), 400);
+        if (held.from === undefined) {
+          // Nothing was followed, as with animations off: a swipe just opens or shuts it.
+          const moved = e.changedTouches[0].clientY - held.at;
+          if (Math.abs(moved) > 24) {
+            dragged = true;
+            open(moved < 0);
+          }
+          return;
+        }
+        const by = held.by ?? held.from;
+        // A finger that has come to a stop has no flick left in it.
+        const v = e.timeStamp - held.t > 90 ? 0 : held.v;
+        const on = Math.abs(v) > .35 ? v < 0 : by < tall / 2;
+        const left = Math.abs((on ? 0 : tall) - by);
+        turn++;
+        // A flick carries on at the speed it was let go.
+        slide(on, by, Math.min(380, Math.max(160, Math.abs(v) > .35 ? (left * 2.25) / Math.abs(v) : 160 + left * .5)));
+      };
+      addEventListener("touchend", drop, { passive: true });
+      addEventListener("touchcancel", drop, { passive: true });
       // Changing section on a phone with an arrow: the old page slides out as the new one slides in beside it.
       // Everything under the counters moves together, so the two pages never cross.
       let way = 0;
@@ -208,6 +310,13 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       };
       addEventListener("click", (e) => {
         if (!phone.matches || !menu()) return;
+        // The end of a drag is not a tap on whatever it started on.
+        if (dragged && e.target.closest?.(".dock")) {
+          dragged = false;
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         // A tap outside the open menu only closes it, so nothing underneath gets ticked by accident.
         if (!menu().contains(e.target)) {
           if (isOpen()) { e.preventDefault(); e.stopPropagation(); open(false); }
@@ -227,14 +336,6 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         }
       }, true);
       addEventListener("keydown", (e) => { if (e.key === "Escape" && menu() && isOpen()) open(false); });
-      let from = null;
-      addEventListener("touchstart", (e) => { from = e.target.closest?.(".dock") ? e.touches[0].clientY : null; }, { passive: true });
-      addEventListener("touchend", (e) => {
-        if (from === null) return;
-        const moved = e.changedTouches[0].clientY - from;
-        if (Math.abs(moved) > 24) open(moved < 0);
-        from = null;
-      }, { passive: true });
       addEventListener("wheel", (e) => {
         if (phone.matches && e.target.closest?.(".dock")) open(true);
       }, { passive: true });
@@ -244,7 +345,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
     // and after: rows glide to their new places, newcomers fade in, leavers fade out and another page rises
     // into view. When a row leaves by itself, at the end of its fade, the rows under it glide up.
     (() => {
-      const WHAT = ".pinned li, .pinhead, .board li, .board h3, .board .empty, .board .pledge, .board .swap, .board .change, .content > .tools, .content > .add, .choices, main > .version";
+      const WHAT = ".pinned li, .pinhead, .board .boardhead, .board li, .board h3, .board .empty, .board .pledge, .board .swap, .board .change, .content > .tools, .content > .add, .choices, main > .version";
       const MOVE = { duration: 280, easing: "cubic-bezier(.22, .8, .24, 1)" };
       let before = null;
       // Which page is showing: its heading, and the menu entry that is on.
@@ -259,8 +360,9 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
           if (!el.getClientRects().length) continue;
           let name = el.classList[0] ?? el.tagName;
           if (el.matches("li")) {
+            // A row in Priority is not the row in the list: one leaves as the other arrives.
             const above = el.parentElement.previousElementSibling;
-            name = `li|${above?.matches("h3") ? above.textContent : ""}|${el.querySelector(".name")?.textContent}|${el.querySelector(".reward")?.textContent}`;
+            name = `${el.closest(".pinned") ? "pin" : "li"}|${above?.matches("h3") ? above.textContent : ""}|${el.querySelector(".name")?.textContent}|${el.querySelector(".reward")?.textContent}`;
           } else if (el.matches("h3")) name = `h3|${el.textContent}`;
           const nth = seen.get(name) ?? 0;
           seen.set(name, nth + 1);
@@ -268,10 +370,55 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         }
         return all;
       };
-      const settle = (el) => el.getAnimations().forEach((a) => a.id === "flow" && a.cancel());
+      // The Priority tray, when there is anything in it. It is on the page all the time, shown or not.
+      const priority = () => { const el = document.querySelector(".pinned"); return el?.getClientRects().length ? el : null; };
+      const settle = (el) => {
+        el.getAnimations().forEach((a) => a.id === "flow" && a.cancel());
+        if (el.roll) el.style.paddingBottom = el.style.marginBottom = el.roll = "";
+      };
       const flow = (el, frames, how) => { el.animate(frames, how).id = "flow"; };
-      // A still copy of something that has gone, fading where it was.
-      const leave = (el, box) => {
+      // Uncovers the new foot of Priority, `by` pixels of it, at the pace the rows under it move away. Only the
+      // clip changes and nothing is laid out again, which keeps it smooth on phones.
+      const unroll = (tray, by) => {
+        const round = `round ${getComputedStyle(tray).borderRadius}`;
+        tray.classList.add("growing");
+        const run = tray.animate([{ clipPath: `inset(0px 0px ${by}px 0px ${round})` }, { clipPath: `inset(0px 0px 0px 0px ${round})` }], MOVE);
+        run.id = "flow";
+        run.finished.catch(() => {}).finally(() => tray.classList.remove("growing"));
+      };
+      // The other way about, for when a task leaves it. The foot is held where it was (padding that the
+      // margin takes back, so nothing below is laid out any differently) and rolled up under the clip.
+      const rollup = (tray, by) => {
+        const style = getComputedStyle(tray), round = `round ${style.borderRadius}`;
+        const pad = parseFloat(style.paddingBottom), gap = parseFloat(style.marginBottom);
+        Object.assign(tray.style, { paddingBottom: `${pad + by}px`, marginBottom: `${gap - by}px` });
+        const run = tray.animate([{ clipPath: `inset(0px 0px 0px 0px ${round})` }, { clipPath: `inset(0px 0px ${by}px 0px ${round})` }],
+          { ...MOVE, fill: "forwards" });
+        run.id = "flow";
+        tray.roll = run;
+        // Only if no later roll has taken over in the meantime.
+        run.finished.catch(() => {}).finally(() => {
+          if (tray.roll !== run) return;
+          tray.style.paddingBottom = tray.style.marginBottom = tray.roll = "";
+          run.cancel();
+        });
+      };
+      // Settings is taller on some pages than others. It eases from one height to the next.
+      const resize = (e) => {
+        const panel = document.querySelector(".panel.open");
+        if (!panel || still() || (e.type === "keydown" ? e.key !== "Escape" : !e.target.closest?.(".panel .setrow, .panel .back"))) return;
+        const from = panel.offsetHeight;
+        requestAnimationFrame(() => {
+          panel.getAnimations().forEach((a) => a.id === "grow" && a.cancel());
+          const to = panel.offsetHeight;
+          if (panel.classList.contains("open") && Math.abs(to - from) > 1) panel.animate([{ height: `${from}px` }, { height: `${to}px` }], MOVE).id = "grow";
+        });
+      };
+      addEventListener("click", resize, true);
+      addEventListener("keydown", resize, true);
+      // A still copy of something that has gone, fading where it was. Where the rows around it close in,
+      // it is wiped away just ahead of them, so that the two are never on top of each other.
+      const leave = (el, box, over = 0, under = 0, headroom = 0, legroom = 0) => {
         const copy = el.cloneNode(true);
         copy.inert = true;
         copy.setAttribute("aria-hidden", "true");
@@ -279,7 +426,12 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         Object.assign(copy.style, { display: "", position: "fixed", margin: "0", left: `${box.left}px`, top: `${box.top}px`,
           width: `${box.width}px`, height: `${box.height}px`, animation: "none", pointerEvents: "none", zIndex: 4 });
         document.querySelector("main").append(copy);
-        copy.animate([{ opacity: .7 }, { opacity: 0, scale: .97 }], { duration: 180, easing: "ease-out", fill: "forwards" })
+        const room = -24, edges = (top, foot) => `inset(${top}px ${room}px ${foot}px ${room}px)`;
+        const closing = over > 0 || under > 0;
+        // The wipe starts where the neighbouring row's edge is, not at the copy's own, and travels with it.
+        if (closing) copy.animate([{ clipPath: edges(over > 0 ? -headroom : room, under > 0 ? -legroom : room) },
+          { clipPath: edges(over > 0 ? over - headroom : room, under > 0 ? under - legroom : room) }], { ...MOVE, fill: "forwards" });
+        copy.animate([{ opacity: .6 }, { opacity: 0, scale: closing ? 1 : .97 }], { duration: closing ? 200 : 120, easing: "ease-out", fill: "forwards" })
           .finished.finally(() => copy.remove());
       };
       const play = () => {
@@ -296,27 +448,70 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         }
         if (board.querySelector("li.risen")) return;
         document.querySelectorAll(WHAT).forEach(settle);
+        // Priority opens or widens when a task is starred. Where it is scrolled out of sight above, the
+        // view is moved with it instead, for browsers that do not hold the page still by themselves.
+        const tray = priority();
+        if (tray) settle(tray);
+        if (was.star && tray && tray.getBoundingClientRect().bottom <= 0 && !CSS.supports("overflow-anchor", "auto")) {
+          const by = tray.offsetHeight + parseFloat(getComputedStyle(tray).marginBottom) - was.room;
+          if (by > 0) scrollBy(0, by);
+        }
+        if (tray && was.tray === tray && tray.getBoundingClientRect().bottom > 0) {
+          const shorter = was.trayBox.height - tray.offsetHeight;
+          if (shorter > 1) rollup(tray, shorter);
+        }
+        if (was.star && tray && tray.getBoundingClientRect().bottom > 0) {
+          const by = tray.offsetHeight + parseFloat(getComputedStyle(tray).marginBottom) - was.room;
+          if (by > 1) unroll(tray, by);
+        }
         const now = snapshot();
+        // Where others have to move out of the way, a newcomer waits for them rather than showing on top.
+        const moving = [...now].some(([key, { box }]) => was.all.has(key) && Math.abs(was.all.get(key).box.top - box.top) > 1);
         for (const [key, { el, box }] of now) {
           const old = was.all.get(key);
           if (!old) {
-            if (!el.matches(".fold, .choices")) flow(el, [{ opacity: 0, translate: "0 -6px", offset: 0 }], { duration: 260, easing: "ease-out" });
+            // Already being uncovered.
+            if (el.closest(".growing")) continue;
+            if (!el.matches(".fold, .choices")) flow(el, [{ opacity: 0, translate: "0 -6px" }, { opacity: 1, translate: "0 0" }],
+              { duration: 220, easing: "ease-out", delay: moving && !el.closest(".pinned") ? 150 : 0, fill: "backwards" });
           } else if (Math.abs(old.box.top - box.top) > 1) {
             flow(el, [{ translate: `0 ${old.box.top - box.top}px` }, { translate: "0 0" }], { ...MOVE, composite: "add" });
           }
         }
+        // How far the nearest thing above and below a gap moves into it.
+        const closingIn = (box) => {
+          let above = null, below = null;
+          for (const [key, { el, box: end }] of now) {
+            const start = was.all.get(key)?.box;
+            if (!start || el.closest(".growing")) continue;
+            if (start.bottom <= box.top + 1 && (!above || start.bottom > above.at)) above = { at: start.bottom, by: end.top - start.top };
+            if (start.top >= box.bottom - 1 && (!below || start.top < below.at)) below = { at: start.top, by: end.top - start.top };
+          }
+          return [Math.max(0, above?.by ?? 0), Math.max(0, -(below?.by ?? 0)), above ? box.top - above.at : 0, below ? below.at - box.bottom : 0];
+        };
+        // Priority goes as one piece when its last task does.
+        const emptied = was.tray && !priority();
+        if (emptied) {
+          // The count has already dropped to nothing; the copy keeps what it said.
+          const count = was.tray.querySelector(".pinhead span");
+          if (count) count.textContent = was.trayCount;
+          leave(was.tray, was.trayBox, ...closingIn(was.trayBox));
+        }
         for (const [key, { el, box }] of was.all) {
-          if (!now.has(key) && el.matches("li, .swap, .pledge, .choices")) leave(el, box);
+          if (emptied && was.tray.contains(el)) continue;
+          if (!now.has(key) && el.matches("li, .pinhead, .swap, .pledge, .choices")) leave(el, box, ...(el.matches("li") ? closingIn(box) : []));
         }
       };
-      const note = () => {
+      const note = (e) => {
         if (before || still() || !document.querySelector(".board")) return;
-        before = { where: where(), all: snapshot() };
+        const tray = priority();
+        before = { where: where(), all: snapshot(), star: !!e?.target.closest?.(".tick.star"), tray, trayBox: tray?.getBoundingClientRect(), trayCount: tray?.querySelector(".pinhead span")?.textContent,
+          room: tray ? tray.offsetHeight + parseFloat(getComputedStyle(tray).marginBottom) : 0 };
         requestAnimationFrame(play);
       };
       addEventListener("click", note, true);
       addEventListener("input", note, true);
-      addEventListener("keydown", (e) => { if (e.key === "Escape") note(); }, true);
+      addEventListener("keydown", (e) => { if (e.key === "Escape") note(e); }, true);
       const gone = new Set();
       const hid = /display:\s*none/;
       let waiting = false;
@@ -324,7 +519,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         // A press is being drawn already.
         if (before) return;
         for (const { target: el, oldValue } of changes) {
-          if (el.style?.display === "none" && !hid.test(oldValue ?? "") && el.matches(".pinned li, .board li, .board h3") && !el.closest(".ghost")) gone.add(el);
+          if (el.style?.display === "none" && !hid.test(oldValue ?? "") && el.matches(".pinned, .pinned li, .board li, .board h3") && !el.closest(".ghost")) gone.add(el);
         }
         // Look once the app has finished making its changes, and before the screen is drawn.
         if (gone.size && !waiting) { waiting = true; requestAnimationFrame(glide); }
@@ -335,13 +530,22 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         gone.clear();
         // The tau task's own swoop already carries the rows under it.
         if (!left.length || still() || document.querySelector(".board li.risen")) return;
-        const rest = [...document.querySelectorAll(".pinned li, .board li, .board h3, .board .empty, .content > .tools, .content > .add, main > .version")]
+        const rest = [...document.querySelectorAll(".pinned li, .board .boardhead, .board .pledge, .board .change, .board li, .board h3, .board .empty, .content > .tools, .content > .add, main > .version")]
           .filter((el) => !left.includes(el));
         // Put them back for a moment to see where everything was.
+        const tray = document.querySelector(".pinned");
+        if (tray) settle(tray);
         left.forEach((el) => (el.style.display = ""));
         const before = rest.map((el) => el.getBoundingClientRect().top);
+        const tall = tray && !left.includes(tray) ? tray.offsetHeight : 0;
+        // A Priority heading that goes with its last row fades like the row did.
+        const head = left.some((el) => el.matches(".pinned")) ? document.querySelector(".pinned .pinhead") : null;
+        const headBox = head?.getBoundingClientRect();
         left.forEach((el) => (el.style.display = "none"));
+        const shorter = tall ? tall - tray.offsetHeight : 0;
+        if (shorter > 1) rollup(tray, shorter);
         watch.takeRecords();
+        if (head) leave(head, headBox);
         rest.forEach((el, i) => {
           if (!el.getClientRects().length) return;
           const by = before[i] - el.getBoundingClientRect().top;
@@ -350,6 +554,31 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         });
       };
       watch.observe(document.documentElement, { subtree: true, attributeFilter: ["style"], attributeOldValue: true });
+    })();
+    // The sky has three depths: nearer stars move further as the page scrolls, or as a mouse crosses it.
+    (() => {
+      const mouse = matchMedia("(pointer: fine)");
+      const scrolls = { far: .025, mid: .07, near: .16 };
+      const sways = { far: 2, mid: 5, near: 11 };
+      let x = 0, y = 0, waiting = false;
+      const move = () => {
+        waiting = false;
+        const off = still() || document.documentElement.hasAttribute("data-nostars");
+        const down = Math.min(Math.max(scrollY, 0), 1500);
+        for (const layer of document.querySelectorAll(".sky .layer")) {
+          const depth = layer.classList[1];
+          layer.style.translate = off ? "" : `${(-x * sways[depth]).toFixed(1)}px ${(-down * scrolls[depth] - y * sways[depth]).toFixed(1)}px`;
+        }
+      };
+      const ask = () => { if (!waiting) { waiting = true; requestAnimationFrame(move); } };
+      addEventListener("scroll", ask, { passive: true });
+      addEventListener("pointermove", (e) => {
+        if (!mouse.matches || e.pointerType !== "mouse") return;
+        x = e.clientX / innerWidth - .5;
+        y = e.clientY / innerHeight - .5;
+        ask();
+      }, { passive: true });
+      new MutationObserver(ask).observe(document.documentElement, { attributeFilter: ["data-still", "data-nostars"] });
     })();
     // The keyboard keeps its place. When the row it was on leaves, or its list is drawn again, focus goes to
     // that row's Undo, or the same control on it, or else the box of the row now in its place.
@@ -384,6 +613,52 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         .observe(document.documentElement, { subtree: true, childList: true, attributeFilter: ["style", "class"] });
     })();
   </script>
-<link rel="modulepreload" href="./tennotracker-521e4338a97cd065.js" crossorigin="anonymous" integrity="sha384-4LUJz0uz76nDc3UMEq1CMmy2i9/rRkBXhjxqyDoxvwL5d8b7kNWOp9915glL+Xbk"><link rel="preload" href="./tennotracker-62e6e987ad228d3e_bg.wasm" crossorigin="anonymous" integrity="sha384-EIT9MV+136B79eaWdxxhSpg3erACtSHygirRaFiRQlRAp/z7k0u6EPidYKhtale1" as="fetch" type="application/wasm"></head>
-<body></body>
+<link rel="modulepreload" href="./tennotracker-740a36d97354bf41.js" crossorigin="anonymous" integrity="sha384-WlYtAQtfol6Y1iW2uJpwPV2cg8l/0zf1fMIn4XD6mpzNW8RESk6iROhOecPZhLRR"><link rel="preload" href="./tennotracker-c21d7a3598c5a7ba_bg.wasm" crossorigin="anonymous" integrity="sha384-azkemHq98toT0VDQ3b5dV5z8NavoIr+7sUZC9t9Vpq3aK+UZ+VIPGcZzZ7q2TOvj" as="fetch" type="application/wasm"></head>
+<body>
+  <!-- Shown instead of the app where WebAssembly is switched off, which iOS Lockdown Mode does.
+       Plain on purpose: Lockdown Mode also blocks web fonts, and nothing here needs the app. -->
+  <template id="blocked-page">
+    <main class="blocked">
+      <h1></h1>
+      <p class="why"></p>
+      <div data-for="safari">
+        <h2>Turn it off for this site only</h2>
+        <ol>
+          <li>In Safari, tap the page menu button beside the address.</li>
+          <li>Tap Website Settings. You may need to tap More first.</li>
+          <li>Switch Lockdown Mode off, then reload.</li>
+        </ol>
+        <h2>If this page still shows</h2>
+        <p>Some iOS versions ignore that exception. Open Settings, tap Privacy &amp; Security, then Lockdown Mode, and turn it off.</p>
+      </div>
+      <div data-for="installed">
+        <h2>To turn it off</h2>
+        <p>Open Settings, tap Privacy &amp; Security, then Lockdown Mode, and turn it off. Then open Tenno Tracker again.</p>
+      </div>
+      <div data-for="other">
+        <p>Turn WebAssembly back on in your browser's security settings, or open the site in another browser.
+          On a Mac in Lockdown Mode, open Safari's settings for this website and untick Lockdown Mode.</p>
+      </div>
+      <button type="button">Reload</button>
+      <p class="kept">Your saved tasks stay on this device.</p>
+      <p class="kept" data-for="safari installed">Lockdown Mode protects against targeted attacks. If you rely on it, leave it on and use Tenno Tracker on another device.</p>
+    </main>
+  </template>
+  <script>
+    (() => {
+      if (typeof WebAssembly === "object") return;
+      const apple = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+      const kind = !apple ? "other" : installed ? "installed" : "safari";
+      const page = document.getElementById("blocked-page").content.cloneNode(true);
+      page.querySelectorAll("[data-for]").forEach((el) => { if (!el.dataset.for.split(" ").includes(kind)) el.remove(); });
+      page.querySelector("h1").textContent = apple ? "Turn off Lockdown Mode to use Tenno Tracker" : "Tenno Tracker can't start in this browser";
+      page.querySelector(".why").textContent = apple
+        ? "Lockdown Mode blocks WebAssembly, which this app is built on, so it can't run."
+        : "WebAssembly, which this app is built on, is switched off.";
+      page.querySelector("button").addEventListener("click", () => location.reload());
+      document.body.append(page);
+    })();
+  </script>
+</body>
 </html>

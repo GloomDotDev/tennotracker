@@ -1,5 +1,6 @@
 //! Top-right controls (theme, settings) and the consistency summary.
 
+use crate::icons::*;
 use crate::reset::*;
 use crate::{STORAGE_KEY, State, app, groups, stats, storage, tally};
 use leptos::prelude::*;
@@ -98,11 +99,11 @@ pub fn Summary(state: RwSignal<State>, now: RwSignal<i64>) -> impl IntoView {
             let week = crate::period(crate::Reset::Weekly, n);
             let weekly = stats::average(&s.weeks, &crate::hidden_ids(s), week, 8);
             [
+                format!("{}%", stats::percent(today_done, today_total)),
+                format!("{}%", stats::percent(done, total)),
                 format!("{} {}", sum.streak, if sum.streak == 1 { "day" } else { "days" }),
                 format!("{} of last 7", sum.active),
-                format!("{}%", stats::percent(today_done, today_total)),
                 sum.average.map_or("No data yet".into(), |a| format!("{a}%")),
-                format!("{}%", stats::percent(done, total)),
                 weekly.map_or("No data yet".into(), |a| format!("{a}%")),
             ]
         })
@@ -111,11 +112,12 @@ pub fn Summary(state: RwSignal<State>, now: RwSignal<i64>) -> impl IntoView {
     // Which history the box shows. Streak and active days are counted from the dailies.
     let weekly = RwSignal::new(false);
     // The tiles are built once, so that the clock ticking does not take focus off them.
-    let tiles = ["Current Streak", "Active Days", "Dailies Today", "Daily Average", "Weeklies This Week", "Weekly Average"];
+    let tiles = ["Dailies Today", "Weeklies This Week", "Current Streak", "Active Days", "Daily Average", "Weekly Average"];
     view! {
         <div class="summary" role="group" aria-label="Your consistency">
             {tiles.into_iter().enumerate().map(|(n, name)| view! {
-                <div role="button" tabindex="0" aria-haspopup="dialog" title="Show trends"
+                <div role="button" tabindex="0" aria-haspopup="dialog" title="Show trends" class:lead={n < 2}
+                    style:--done=move || (n < 2).then(|| figures.with(|f| f[n].clone()))
                     on:click=move |_| { weekly.set(name.starts_with("Week")); trends.set(true); }
                     on:keydown=move |ev| if ev.key() == "Enter" || ev.key() == " " { ev.prevent_default(); weekly.set(name.starts_with("Week")); trends.set(true); }>
                     <span class="k">{name}</span>
@@ -129,6 +131,8 @@ pub fn Summary(state: RwSignal<State>, now: RwSignal<i64>) -> impl IntoView {
 
 /// How long the open theme control waits after the pointer leaves it.
 const LINGER: std::time::Duration = std::time::Duration::from_millis(1500);
+/// The longest the fold waits for the colours.
+const COLOURS: std::time::Duration = std::time::Duration::from_millis(1000);
 
 /// Width of the colour wheel in pixels; matches `.wheel` in the stylesheet.
 const WHEEL: f64 = 150.0;
@@ -141,14 +145,95 @@ fn wheel_color(x: f64, y: f64) -> (u16, u16) {
     (hue, chroma)
 }
 
+/// Where a colour sits on the wheel; the reverse of `wheel_color`.
+fn wheel_spot((hue, chroma): (u16, u16)) -> (f64, f64) {
+    let angle = f64::from(hue).to_radians();
+    let out = (f64::from(chroma) / 170.0).min(1.0) * (WHEEL / 2.0);
+    (WHEEL / 2.0 + out * angle.sin(), WHEEL / 2.0 - out * angle.cos())
+}
+
+/// The default highlight, as near as the wheel can say it.
+const DEFAULT_SPOT: (u16, u16) = (295, 90);
+
 fn pick(state: RwSignal<State>, x: i32, y: i32) {
     state.update(|s| s.accent = Some(wheel_color(x as f64, y as f64)));
+}
+
+/// The pages of Settings: the main list, and one for each thing in it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Page {
+    Home,
+    Color,
+    Effects,
+    Tasks,
+    Memory,
+    App,
+}
+
+impl Page {
+    fn title(self) -> &'static str {
+        match self {
+            Page::Home => "Settings",
+            Page::Color => "Highlight Color",
+            Page::Effects => "Effects",
+            Page::Tasks => "Show or Hide Tasks",
+            Page::Memory => "Memory",
+            Page::App => "App",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Page::Home => GEAR,
+            Page::Color => DROP,
+            Page::Effects => SPARK,
+            Page::Tasks => LIST,
+            Page::Memory => SAVE,
+            Page::App => PHONE,
+        }
+    }
+
+    fn id(self) -> String {
+        format!("{self:?}").to_lowercase()
+    }
+}
+
+/// The line under each entry in the main list: how that page is set now.
+fn said(state: RwSignal<State>, page: Page) -> String {
+    state.with(|s| match page {
+        Page::Color if !s.tinted => "Black and white".to_string(),
+        Page::Color if s.accent.is_none() => "Default purple".to_string(),
+        Page::Color => "Your own color".to_string(),
+        Page::Effects => {
+            let on = |off: bool| if off { "off" } else { "on" };
+            format!("Stars {}, animations {}", on(s.stars_off), on(s.still))
+        }
+        Page::Tasks => match s.hidden.len() + s.hidden_sections.len() {
+            0 => "Everything is showing".to_string(),
+            n => format!("{n} hidden"),
+        },
+        Page::Memory => "Export, import or reset".to_string(),
+        Page::App => "Home screen and offline use".to_string(),
+        Page::Home => String::new(),
+    })
+}
+
+/// Puts the keyboard on the first element that matches, once it has been drawn.
+fn focus_soon(selector: String) {
+    request_animation_frame(move || {
+        let found = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.query_selector(&selector).ok().flatten())
+            .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok());
+        if let Some(element) = found {
+            let _ = element.focus();
+        }
+    });
 }
 
 /// Settings: putting the tracker on the home screen.
 fn install(how: RwSignal<String>) -> impl IntoView {
     view! {
-        <h2 class="apart">"App"</h2>
         <p>{move || how.with(|h| match h.as_str() {
             "installed" => "Installed. It opens without a connection too.",
             "button" => "Add Tenno Tracker to your home screen. It opens without a connection too.",
@@ -164,6 +249,7 @@ fn install(how: RwSignal<String>) -> impl IntoView {
 #[component]
 pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView {
     let open = RwSignal::new(false);
+    let page = RwSignal::new(Page::Home);
     let confirm = RwSignal::new(false);
     let message = RwSignal::new("");
     let themes_open = RwSignal::new(false);
@@ -193,6 +279,13 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
             return;
         }
         themes_open.set(false);
+        // On a page within Settings, Escape steps back to the list first.
+        if open.get_untracked() && page.get_untracked() != Page::Home {
+            let from = page.get_untracked().id();
+            page.set(Page::Home);
+            focus_soon(format!(".setrow[data-to={from}]"));
+            return;
+        }
         if open.get_untracked() {
             open.set(false);
             if let Some(b) = gear.get_untracked() {
@@ -202,6 +295,16 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
     });
     // The pending close after the pointer leaves, so that coming back cancels it.
     let closing = StoredValue::new(None::<TimeoutHandle>);
+    // The fold that follows choosing a look. It happens when the colours have finished changing, and the
+    // timer is only there in case that word never comes.
+    let folding = StoredValue::new(None::<TimeoutHandle>);
+    window_event_listener(leptos::ev::Custom::<leptos::ev::Event>::new(crate::LOOKED), move |_| {
+        if let Some(pending) = folding.get_value() {
+            pending.clear();
+            folding.set_value(None);
+            themes_open.set(false);
+        }
+    });
     let keep_open = move || {
         if let Some(t) = closing.get_value() {
             t.clear();
@@ -284,26 +387,137 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
                         .is_some_and(|group| group.contains(next.as_ref()));
                     if !inside { themes_open.set(false); }
                 }>
-                {[(Theme::Light, "☀", "Light"), (Theme::Auto, "Auto", "Auto, follows your browser"), (Theme::Dark, "☾", "Dark")]
+                {[(Theme::Light, SUN, "Light"), (Theme::Auto, "Auto", "Auto, follows your browser"), (Theme::Dark, MOON, "Dark")]
                     .map(|(t, face, label)| view! {
                         <button aria-label=label title=label aria-pressed=move || (theme.get() == t).to_string()
                             aria-expanded=move || (theme.get() == t).then(|| themes_open.get().to_string())
                             on:click=move |_| {
-                                if themes_open.get_untracked() {
-                                    theme.set(t);
+                                if let Some(pending) = folding.get_value() {
+                                    pending.clear();
+                                    folding.set_value(None);
                                 }
-                                themes_open.update(|o| *o = !*o);
-                            }>{face}</button>
+                                if !themes_open.get_untracked() {
+                                    themes_open.set(true);
+                                    return;
+                                }
+                                if theme.get_untracked() == t {
+                                    themes_open.set(false);
+                                    return;
+                                }
+                                // The colours fade across with the control still open, and only then does it
+                                // fold away. Both at once showed two copies of it over each other.
+                                let fold = move || { let _ = themes_open.try_set(false); };
+                                folding.set_value(set_timeout_with_handle(fold, COLOURS).ok());
+                                theme.set(t);
+                            } inner_html=face></button>
                     })
                     .collect_view()}
             </div>
             <button class="icon" node_ref=gear aria-label="Settings" aria-expanded=move || open.get().to_string()
-                on:click=move |_| { open.update(|o| *o = !*o); confirm.set(false); message.set(""); undoable.set(false); }>"⚙"</button>
+                on:click=move |_| {
+                    open.update(|o| *o = !*o);
+                    // Always opens at the list.
+                    if open.get_untracked() {
+                        page.set(Page::Home);
+                    }
+                    confirm.set(false); message.set(""); undoable.set(false);
+                }
+                inner_html=GEAR></button>
             // Catches a click anywhere else, so it closes Settings and does nothing more.
             {move || open.get().then(|| view! { <div class="catch" on:click=move |_| open.set(false)></div> })}
             // Always in the page, so that it can shrink away as well as pop out.
             <div class="panel" class:open=move || open.get() role="dialog" aria-label="Settings">
-                    <h2>"Memory"</h2>
+                <header class="sethead">
+                    <button type="button" class="back" aria-label="Back to Settings" inner_html=LEFT
+                        style:visibility=move || if page.get() == Page::Home { "hidden" } else { "" }
+                        on:click=move |_| {
+                            let from = page.get_untracked().id();
+                            page.set(Page::Home);
+                            confirm.set(false);
+                            focus_soon(format!(".setrow[data-to={from}]"));
+                        }></button>
+                    <h2>{move || page.get().title()}</h2>
+                    <button type="button" class="back shut" aria-label="Close Settings" on:click=move |_| open.set(false)>"×"</button>
+                </header>
+                <div class="setpage home" style:display=move || if page.get() == Page::Home { "" } else { "none" }>
+                    {[("Look", &[Page::Color, Page::Effects][..]), ("Tracker", &[Page::Tasks][..]), ("Data and app", &[Page::Memory, Page::App][..])]
+                        .map(|(kind, pages)| view! {
+                            <div class="setgroup" role="group" aria-label=kind>
+                                <h3>{kind}</h3>
+                                {pages.iter().map(|&to| view! {
+                                    <button type="button" class="setrow" data-to=to.id()
+                                        on:click=move |_| { page.set(to); message.set(""); focus_soon(".sethead .back".to_string()); }>
+                                        <span class="ico" inner_html=to.icon()></span>
+                                        <span class="lab"><span>{to.title()}</span><small>{move || said(state, to)}</small></span>
+                                        <span class="go" inner_html=RIGHT></span>
+                                    </button>
+                                }).collect_view()}
+                            </div>
+                        })}
+                    <footer class="about">
+                        <p>{crate::VERSION}</p>
+                        <p>"Not affiliated with Digital Extremes. All rights reserved."</p>
+                    </footer>
+                </div>
+                <div class="setpage" data-page="color" style:display=move || if page.get() == Page::Color { "" } else { "none" }>
+                    <label class="mono">
+                        <input type="checkbox" role="switch"
+                            prop:checked=move || state.with(|s| !s.tinted)
+                            on:change:target=move |ev| { let on = ev.target().checked(); state.update(|s| s.tinted = !on); } />
+                        <span>"Black and White"</span>
+                    </label>
+                    <p style:display=move || if state.with(|s| s.tinted) { "none" } else { "" }>"Switch this off to choose a highlight color."</p>
+                    <div class="colors" style:display=move || if state.with(|s| !s.tinted) { "none" } else { "" }>
+                        <div class="wheel" aria-hidden="true"
+                            on:pointerdown=move |ev| pick(state, ev.offset_x(), ev.offset_y())
+                            on:pointermove=move |ev| if ev.buttons() == 1 { pick(state, ev.offset_x(), ev.offset_y()) }>
+                            // The chosen colour, where it sits.
+                            <span class="spot"
+                                style:left=move || format!("{:.1}px", wheel_spot(state.with(|s| s.accent.unwrap_or(DEFAULT_SPOT))).0)
+                                style:top=move || format!("{:.1}px", wheel_spot(state.with(|s| s.accent.unwrap_or(DEFAULT_SPOT))).1)
+                                style:background=move || {
+                                    let (hue, chroma) = state.with(|s| s.accent.unwrap_or(DEFAULT_SPOT));
+                                    format!("oklch(0.5 {} {hue})", f64::from(chroma.min(200)) / 1000.0)
+                                }></span>
+                        </div>
+                        <label>"Hue"
+                            <input type="range" min="0" max="359"
+                                prop:value=move || state.with(|s| s.accent.map_or(295, |a| a.0)).to_string()
+                                on:input:target=move |ev| if let Ok(h) = ev.target().value().parse() {
+                                    state.update(|s| s.accent = Some((h, s.accent.map_or(90, |a| a.1))));
+                                } />
+                        </label>
+                        <label>"Strength"
+                            <input type="range" min="0" max="170"
+                                prop:value=move || state.with(|s| s.accent.map_or(90, |a| a.1)).to_string()
+                                on:input:target=move |ev| if let Ok(c) = ev.target().value().parse() {
+                                    state.update(|s| s.accent = Some((s.accent.map_or(295, |a| a.0), c)));
+                                } />
+                        </label>
+                        <button class="act" on:click=move |_| state.update(|s| s.accent = None)>"Use Default Color"</button>
+                    </div>
+                </div>
+                <div class="setpage" data-page="effects" style:display=move || if page.get() == Page::Effects { "" } else { "none" }>
+                    <div class="effects">
+                        <label class="mono">
+                            <input type="checkbox" role="switch"
+                                prop:checked=move || state.with(|s| !s.stars_off)
+                                on:change:target=move |ev| { let on = ev.target().checked(); state.update(|s| s.stars_off = !on); } />
+                            <span>"Twinkling Stars"</span>
+                        </label>
+                        <label class="mono">
+                            <input type="checkbox" role="switch"
+                                prop:checked=move || state.with(|s| !s.still)
+                                on:change:target=move |ev| { let on = ev.target().checked(); state.update(|s| s.still = !on); } />
+                            <span>"Animations"</span>
+                        </label>
+                    </div>
+                </div>
+                <div class="setpage" data-page="tasks" style:display=move || if page.get() == Page::Tasks { "" } else { "none" }>
+                    <p>"Switch off anything you do not want to see or be counted."</p>
+                    {tasks()}
+                </div>
+                <div class="setpage" data-page="memory" style:display=move || if page.get() == Page::Memory { "" } else { "none" }>
                     <p>"Your ticks, hidden tasks, custom tasks and history are saved in this browser only."</p>
                     <div class="row">
                         <a class="act" href=move || export_url(state, theme) download="tenno-tracker-settings.json">"Export Settings"</a>
@@ -350,57 +564,10 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
                             }>"Undo Import"</button>
                         </div>
                     })}
-                    <h2>"Highlight Color"</h2>
-                    <label class="mono">
-                        <input type="checkbox" role="switch"
-                            prop:checked=move || state.with(|s| !s.tinted)
-                            on:change:target=move |ev| { let on = ev.target().checked(); state.update(|s| s.tinted = !on); } />
-                        <span>"Black and White"</span>
-                    </label>
-                    <div class="colors" style:display=move || if state.with(|s| !s.tinted) { "none" } else { "" }>
-                        <div class="wheel" aria-hidden="true"
-                            on:pointerdown=move |ev| pick(state, ev.offset_x(), ev.offset_y())
-                            on:pointermove=move |ev| if ev.buttons() == 1 { pick(state, ev.offset_x(), ev.offset_y()) }></div>
-                        <label>"Hue"
-                            <input type="range" min="0" max="359"
-                                prop:value=move || state.with(|s| s.accent.map_or(295, |a| a.0)).to_string()
-                                on:input:target=move |ev| if let Ok(h) = ev.target().value().parse() {
-                                    state.update(|s| s.accent = Some((h, s.accent.map_or(90, |a| a.1))));
-                                } />
-                        </label>
-                        <label>"Strength"
-                            <input type="range" min="0" max="170"
-                                prop:value=move || state.with(|s| s.accent.map_or(90, |a| a.1)).to_string()
-                                on:input:target=move |ev| if let Ok(c) = ev.target().value().parse() {
-                                    state.update(|s| s.accent = Some((s.accent.map_or(295, |a| a.0), c)));
-                                } />
-                        </label>
-                        <button class="act" on:click=move |_| state.update(|s| s.accent = None)>"Use Default Color"</button>
-                    </div>
-                    <h2>"Effects"</h2>
-                    <div class="effects">
-                        <label class="mono">
-                            <input type="checkbox" role="switch"
-                                prop:checked=move || state.with(|s| !s.stars_off)
-                                on:change:target=move |ev| { let on = ev.target().checked(); state.update(|s| s.stars_off = !on); } />
-                            <span>"Twinkling Stars"</span>
-                        </label>
-                        <label class="mono">
-                            <input type="checkbox" role="switch"
-                                prop:checked=move || state.with(|s| !s.still)
-                                on:change:target=move |ev| { let on = ev.target().checked(); state.update(|s| s.still = !on); } />
-                            <span>"Animations"</span>
-                        </label>
-                    </div>
+                </div>
+                <div class="setpage" data-page="app" style:display=move || if page.get() == Page::App { "" } else { "none" }>
                     {install(installing)}
-                    <details class="dropdown">
-                        <summary>"Show or Hide Tasks"</summary>
-                        {tasks()}
-                    </details>
-                    <footer class="about">
-                        <p>{crate::VERSION}</p>
-                        <p>"Not affiliated with Digital Extremes. All rights reserved."</p>
-                    </footer>
+                </div>
             </div>
         </div>
     }
@@ -409,6 +576,14 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_marker_sits_where_the_wheel_was_pressed() {
+        for (x, y) in [(75.0, 10.0), (140.0, 75.0), (40.0, 120.0), (75.0, 75.0)] {
+            let (mx, my) = wheel_spot(wheel_color(x, y));
+            assert!((mx - x).abs() < 1.0 && (my - y).abs() < 1.0, "{x},{y} -> {mx},{my}");
+        }
+    }
 
     #[test]
     fn export_reads_back() {

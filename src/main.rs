@@ -1,6 +1,7 @@
 mod alerts;
 mod app;
 mod heat;
+mod icons;
 mod pledge;
 mod live;
 mod menu;
@@ -68,6 +69,8 @@ const FADE: Duration = Duration::from_secs(5);
 /// How long rows take to glide into a space left behind; matches the script in index.html.
 const GLIDE: Duration = Duration::from_millis(300);
 const COMPLETED: &str = "Completed";
+/// The event sent once a change of light or dark has finished drawing.
+const LOOKED: &str = "tenno-looked";
 const ALERTS: &str = "Alerts";
 /// Baro's stock can only be checked while he is in a relay.
 const BARO_TASK: &str = "v-baro";
@@ -467,6 +470,15 @@ fn baro_here(n: i64) -> bool {
 }
 
 /// The countdown for the side bar, which has no room for Baro's relay or, days out, the minutes.
+/// How often a task on a clock of its own comes round.
+fn every(r: Reset) -> Option<&'static str> {
+    match r {
+        Reset::EightHour => Some("Restocks every 8 hours"),
+        Reset::Tenet | Reset::Coda => Some("Restocks every 4 days"),
+        _ => None,
+    }
+}
+
 fn short_timer(r: Reset, n: i64) -> String {
     if r != Reset::Baro {
         return timer(r, n);
@@ -509,6 +521,13 @@ fn tint_tab_icon(accent: Option<(u16, u16)>, mono: bool) {
     }
 }
 
+/// Says that a change of look is complete. The theme control waits for this before it folds away.
+fn settled() {
+    if let (Some(window), Ok(event)) = (web_sys::window(), web_sys::Event::new(LOOKED)) {
+        let _ = window.dispatch_event(&event);
+    }
+}
+
 /// Makes a change of look as a cross-fade where the browser can, and at once where it cannot.
 fn crossfade(change: impl FnOnce() + 'static) {
     // Only where it can be seen: a page that is not being drawn would leave the change waiting.
@@ -520,16 +539,32 @@ fn crossfade(change: impl FnOnce() + 'static) {
     match (start, document) {
         (Some(start), Some(document)) => {
             let Ok(fade) = start.call1(&document, &Closure::once_into_js(change)) else { return };
+            let stuck = fade.clone();
+            set_timeout(
+                move || {
+                    let skip = js_sys::Reflect::get(&stuck, &"skipTransition".into()).ok();
+                    if let Some(skip) = skip.and_then(|f| f.dyn_into::<js_sys::Function>().ok()) {
+                        let _ = skip.call0(&stuck);
+                    }
+                },
+                Duration::from_millis(2500),
+            );
             // A fade cut short by the next one turns its promises down. That is expected, so they are heard out.
             for name in ["ready", "finished", "updateCallbackDone"] {
                 if let Ok(Ok(promise)) = js_sys::Reflect::get(&fade, &name.into()).map(|p| p.dyn_into::<js_sys::Promise>()) {
                     wasm_bindgen_futures::spawn_local(async move {
                         let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+                        if name == "finished" {
+                            settled();
+                        }
                     });
                 }
             }
         }
-        _ => change(),
+        _ => {
+            change();
+            settled();
+        }
     }
 }
 
@@ -542,19 +577,23 @@ fn sky() -> impl IntoView {
         seed ^= seed << 5;
         (seed % 10_000) as f64 / 10_000.0
     };
-    let stars = (0..170)
-        .map(|_| {
-            let (x, y) = (next() * 100.0, next() * 100.0);
-            // Mostly small stars, with a few bright ones.
-            let size = 1.0 + next().powi(3) * 2.0;
-            let time = 2.5 + next() * 4.5;
-            let delay = next() * time;
-            let low = 0.1 + next() * 0.3;
-            let style = format!("left:{x:.2}%;top:{y:.2}%;width:{size:.1}px;height:{size:.1}px;--low:{low:.2};animation-duration:{time:.1}s;animation-delay:-{delay:.1}s");
-            view! { <i style=style></i> }
-        })
-        .collect_view();
-    view! { <div class="sky" aria-hidden="true">{stars}</div> }
+    // Far to near: how many, size from and up to, dimmest from and by how much, seconds per twinkle from and by.
+    let layers = [("far", 120, 1.0, 0.4, 0.05, 0.2, 4.5, 5.0), ("mid", 46, 1.5, 0.7, 0.12, 0.25, 3.0, 4.0), ("near", 14, 2.4, 1.0, 0.3, 0.3, 2.5, 3.0)];
+    let layers = layers.map(|(depth, count, small, more, low, spread, quick, slow)| {
+        let stars = (0..count)
+            .map(|_| {
+                let (x, y) = (next() * 100.0, next() * 100.0);
+                let size = small + next() * more;
+                let time = quick + next() * slow;
+                let delay = next() * time;
+                let low = low + next() * spread;
+                let style = format!("left:{x:.2}%;top:{y:.2}%;width:{size:.1}px;height:{size:.1}px;--low:{low:.2};animation-duration:{time:.1}s;animation-delay:-{delay:.1}s");
+                view! { <i style=style></i> }
+            })
+            .collect_view();
+        view! { <div class=format!("layer {depth}")>{stars}</div> }
+    });
+    view! { <div class="sky" aria-hidden="true">{layers.into_iter().collect_view()}</div> }
 }
 
 #[component]
@@ -597,7 +636,14 @@ fn App() -> impl IntoView {
             let set = move || {
                 let _ = root.set_attribute("data-theme", shown);
             };
-            if followed || state.with_untracked(|s| s.still) { set() } else { crossfade(set) }
+            if followed || state.with_untracked(|s| s.still) {
+                set();
+                settled();
+            } else {
+                crossfade(set);
+            }
+        } else {
+            settled();
         }
     });
     Effect::new(move |_| {
@@ -748,24 +794,35 @@ fn App() -> impl IntoView {
     let finished_below = Memo::new(move |_| unstarred(finished.get()));
     let skipped_now = Memo::new(move |_| state.with(|s| skipped(s, now.get())));
     let passed = Memo::new(move |_| unstarred(skipped_now.get()));
-    let starred = Memo::new(move |_| state.with(priority));
+    // Every starred task, on show or not. One that is hidden stays in the page, so what is under it can glide up.
+    let starred = Memo::new(move |_| {
+        state.with(|s| {
+            let mut out = Vec::new();
+            for g in groups(s) {
+                let (daily, r, title) = (g.tab == Tab::Daily, g.reset, g.title);
+                out.extend(g.items.into_iter().filter(|i| s.starred.contains(&i.id)).map(|i| (i, r, daily, title)));
+            }
+            out
+        })
+    });
+    let any_starred = Memo::new(move |_| state.with(|s| !priority(s).is_empty()));
     let pinned = move || {
-        let groups = starred.get();
-        (!searching.get() && !groups.is_empty()).then(|| {
-            let rows = groups
-                .into_iter()
-                .flat_map(|g| {
-                    let (daily, r, title) = (g.tab == Tab::Daily, g.reset, g.title);
-                    g.items.into_iter().map(move |i| row(i, r, daily, Place::Priority(title), state, now, show_hidden, leaving))
-                })
-                .collect_view();
+        (!searching.get()).then(|| {
             let count = move || {
                 let (d, t) = state.with(|s| priority_tally(s, now.get()));
                 format!("{d} of {t} done")
             };
             view! {
-                <div class="pinhead"><h2>"Priority"</h2><span>{count}</span></div>
-                <ul>{rows}</ul>
+                <div class="pinned" style:display=move || if any_starred.get() { "" } else { "none" }>
+                    <div class="pinhead"><h2>"Priority"</h2><span>{count}</span></div>
+                    <ul>
+                        <For
+                            each=move || starred.get()
+                            key=|(i, _, daily, _)| (i.id.clone(), i.name.clone(), *daily)
+                            children=move |(i, r, daily, title)| row(i, r, daily, Place::Priority(title), state, now, show_hidden, leaving)
+                        />
+                    </ul>
+                </div>
             }
         })
     };
@@ -790,13 +847,13 @@ fn App() -> impl IntoView {
     };
 
     let nav = move || {
-        [(Tab::Daily, "Daily"), (Tab::Weekly, "Weekly"), (Tab::Other, "Other")]
+        [(Tab::Daily, "Daily", "daily"), (Tab::Weekly, "Weekly", "weekly"), (Tab::Other, "Other", "other")]
             .into_iter()
-            .map(|(tab, heading)| {
+            .map(|(tab, heading, kind)| {
                 let links: Vec<_> = listed.get().into_iter().filter(|g| g.tab == tab).collect();
                 (!links.is_empty()).then(|| {
                     let links = links.into_iter().map(|g| nav_link(g, state, now, selected, current, query)).collect_view();
-                    view! { <div class="navgroup"><h2>{heading}</h2>{links}</div> }
+                    view! { <div class=format!("navgroup {kind}")><h2>{heading}</h2>{links}</div> }
                 })
             })
             .collect_view()
@@ -832,7 +889,7 @@ fn App() -> impl IntoView {
     });
     let board = move || {
         if searching.get() {
-            return search::page(query, state, now, show_hidden, leaving).into_any();
+            return search::page(query, state, now, show_hidden, leaving, alerts).into_any();
         }
         if selected.get() == ALERTS {
             return alerts_page(alerts, state, now, show_hidden, leaving).into_any();
@@ -892,9 +949,13 @@ fn App() -> impl IntoView {
         <main>
             <div class="layout">
                 <nav aria-label="Task lists" class:searching=move || searching.get()>
+                    // Phones only: the sheet behind the menu, which slides up with it.
+                    <div class="plate" aria-hidden="true"></div>
                     <h1><span class="logo" inner_html=include_str!("../assets/logo.svg")></span>"Tenno Tracker"</h1>
+                    // On phones this is the part that slides open above the bar.
+                    <div class="drawer"><div class="menubody">
                     {nav}
-                    <div class="navgroup">
+                    <div class="navgroup extra">
                         <button class:active=move || selected.get() == ALERTS class:news=move || { unseen.get() > 0 }
                             on:click=move |_| { query.set(String::new()); selected.set(ALERTS.into()) }>
                             <span class="title">{ALERTS}</span>
@@ -910,9 +971,10 @@ fn App() -> impl IntoView {
                             <span class="left">{total}</span>
                         </button>
                     </div>
+                    </div></div>
                     // Phones only: the collapsed bar. index.html opens and closes the menu above it.
                     <div class="dock">
-                        <button type="button" data-step="-1" aria-label="Previous section">"‹"</button>
+                        <button type="button" data-step="-1" aria-label="Previous section" inner_html=icons::LEFT></button>
                         <button type="button" class="sheet" class:news=move || { unseen.get() > 0 } aria-expanded="false">
                             <span class="now">{move || match selected.get() {
                                 _ if searching.get() => "Search".to_string(),
@@ -921,20 +983,20 @@ fn App() -> impl IntoView {
                             }}</span>
                             <span class="hint">"All sections"</span>
                         </button>
-                        <button type="button" data-step="1" aria-label="Next section">"›"</button>
+                        <button type="button" data-step="1" aria-label="Next section" inner_html=icons::RIGHT></button>
                     </div>
                 </nav>
                 <div class="content">
                     <div class="bar">
                         // Shown on phones, where the menu moves to the bottom of the screen.
-                        <h1 class="brand"><span class="logo" inner_html=include_str!("../assets/logo.svg")></span>"Tenno Tracker"</h1>
+                        <h1 class="brand"><span class="logo" inner_html=include_str!("../assets/logo.svg")></span><span class="word">"Tenno Tracker"</span></h1>
                         <menu::Summary state now />
                         <menu::Controls state theme />
                     </div>
                     {notices(health, state, theme)}
                     {search::field(query)}
                     // Outside the board, so that it stays put while sections swipe past underneath.
-                    <div class="pinned">{pinned}</div>
+                    {pinned}
                     <div class="board">
                     {board}
                     </div>
@@ -959,8 +1021,14 @@ fn App() -> impl IntoView {
 fn how_often(weekly: RwSignal<bool>) -> impl IntoView {
     let open = RwSignal::new(false);
     let name = |w: bool| if w { "Weekly" } else { "Daily" };
+    // On the window, as Safari leaves a tapped button without the focus.
+    window_event_listener(leptos::ev::keydown, move |ev| {
+        if ev.key() == "Escape" {
+            open.set(false);
+        }
+    });
     view! {
-        <div class="picker" on:keydown=move |ev| if ev.key() == "Escape" { open.set(false) }>
+        <div class="picker">
             <button type="button" class="pick" aria-label=move || format!("How often: {}", name(weekly.get()))
                 aria-expanded=move || open.get().to_string()
                 on:click=move |_| open.update(|o| *o = !*o)>
@@ -1179,7 +1247,13 @@ fn nav_link(
             class:wide={r == Reset::Baro}
             on:click=move |_| { query.set(String::new()); selected.set(k.clone()) }
         >
-            <span class="title">{title}<small>{move || if title == ROTATING { "Every 4 days".to_string() } else { short_timer(r, now.get()) }}</small></span>
+            <span class="title">{title}<small>{move || {
+                let text = if title == ROTATING { "Every 4 days".to_string() } else { short_timer(r, now.get()) };
+                match text.strip_prefix("Resets in ") {
+                    Some(left) => view! { <span class="pre">"Resets in "</span>{left.to_string()} }.into_any(),
+                    None => text.into_any(),
+                }
+            }}</small></span>
             <span class="left">{move || {
                 let (d, t) = counts.get();
                 match (t > 0 && d == t, r) {
@@ -1266,9 +1340,23 @@ fn row(
             let hidden_class2 = hidden.clone();
             let done_btn = done.clone();
             let pending = expect_context::<Pending>();
-            let since = began(pending, leaving, id_for_time.clone(), id_for_time);
+            let since = began(pending, leaving, id_for_time.clone(), id_for_time.clone());
             // A removed custom task leaves the page a moment before it leaves the list, so the rows under it can glide up.
             let removed = RwSignal::new(false);
+            // A Priority row stays on show, so once it has faded or shaken away it fades back in.
+            let back = RwSignal::new(false);
+            if pinned.is_some() {
+                let (task, passed) = (id_for_time.clone(), passed.clone());
+                Effect::new(move |was: Option<(bool, bool)>| {
+                    let is = (leaving.with(|l| l.contains_key(&task)), passed());
+                    let ticked = || state.with_untracked(|s| s.done.get(&task) == Some(&period(own, now.get_untracked())));
+                    if was.is_some_and(|(fading, skipped)| (fading && !is.0 && ticked()) || (!skipped && is.1)) {
+                        back.set(true);
+                        set_timeout(move || { let _ = back.try_set(false); }, GLIDE);
+                    }
+                    is
+                });
+            }
             // Whether a tick sends this row into the one above, settled when it is ticked: only if that one is staying.
             let merging = RwSignal::new(false);
             let toggle = move |_| {
@@ -1369,10 +1457,10 @@ fn row(
             view! {
                 <li class:fizzle=move || pending.get(&key3).is_some_and(|p| !p.1)
                     class:slide=move || pending.get(&key4).is_some_and(|p| p.1)
-                    class:done=done.clone() class:faded=hidden_class class:passed=skipped_class class:sub=sub class:tied=tied class:merging=move || merging.get() class:risen=move || risen.get() class:locked=locked class:swapping=swapping_this
+                    class:done=done.clone() class:faded=hidden_class class:passed=skipped_class class:sub=sub class:tied=tied class:merging=move || merging.get() class:risen=move || risen.get() class:locked=locked class:swapping=swapping_this class:back=move || back.get()
                     title=move || locked().then_some("Available when Baro Ki'Teer is in a relay")
                     style:--since=move || delay(since.get())
-                    class:leaving=move || !in_completed && pinned.is_none() && leaving.with(|l| l.contains_key(&f))
+                    class:leaving=move || !in_completed && leaving.with(|l| l.contains_key(&f))
                     style:display={
                     let done = done.clone();
                     let id_ = f2.clone();
@@ -1397,7 +1485,9 @@ fn row(
                             <span class="name">{name}</span>
                             // Away from its section, a row says where it is from and when it resets.
                             {pinned.filter(|_| pin_id != BARO_TASK).map(|section| view! { <span class="from">{section}</span> })}
-                            {(own != r || pinned.is_some()).then(|| view! { <span class="until">{move || timer(own, now.get()).replacen("Resets in ", "", 1)}</span> })}
+                            {(own != r || pinned.is_some()).then(|| view! {
+                                <span class="until" class:own={every(own).is_some()} title=every(own)>{move || timer(own, now.get()).replacen("Resets in ", "", 1)}</span>
+                            })}
                             {pinned.map(|_| view! { <span class="from" style:display=move || if skipped_here() { "" } else { "none" }>"Skipped"</span> })}
                             {syndicate.then(|| view! {
                                 <span class="until" style:display=move || if state.with(|s| pledge::is_ally(s, &ally_id)) { "" } else { "none" }>"Ally"</span>

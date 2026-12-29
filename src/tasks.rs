@@ -78,7 +78,6 @@ pub const GROUPS: &[Group] = &[
         tasks: &[
             ("v-ticker", "Ticker: Crew for Hire"),
             ("v-grandmother", "Grandmother: Mend the Family"),
-            ("v-grandmother-tokens", "Grandmother: Family Tokens"),
             ("v-acrithis-d", "Acrithis: Daily Offer"),
             ("v-yonta", "Yonta: Voidplumes"),
             ("v-loid", "Loid: Voca"),
@@ -172,7 +171,7 @@ pub const ROTATING: &str = "Weapon Shops";
 pub fn reset_of(id: &str, group: Reset) -> Reset {
     match id {
         "sortie" | "syn-alerts" => Reset::Sortie,
-        "v-grandmother-tokens" | "v-yonta" | "v-loid" => Reset::EightHour,
+        "v-grandmother" | "v-yonta" | "v-loid" => Reset::EightHour,
         "v-tenet" => Reset::Tenet,
         "v-coda" => Reset::Coda,
         _ => group,
