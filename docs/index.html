@@ -2,7 +2,7 @@
 <html lang="en" data-mono>
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-Py/F8bL41uk9DnVKY0yzGD+cOcZD9kO3f22ggOdS4DY=' 'sha256-8qA7CnyfngN6a0kaYxjJmWRnD1HehfqZ9SUI3hHnE98=' 'sha256-axL1/EMsZgn1cotiIgUGOey8aN6Z2Wwn95flclmst2U=' 'sha256-uT2qJPiiL3AdB5BdmnDU+7dG9u56HKJ7kR9VxA87NFA='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.warframestat.us https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-Py/F8bL41uk9DnVKY0yzGD+cOcZD9kO3f22ggOdS4DY=' 'sha256-bTxsxzZhewS15PlYGuZXlQzKIYL4REdC0jleP2nzULI=' 'sha256-6o4lQNxa+IPWCsduEioTIJcZNkL9p+OSFXfjee+hb9U=' 'sha256-uT2qJPiiL3AdB5BdmnDU+7dG9u56HKJ7kR9VxA87NFA='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.warframestat.us https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Tenno Tracker</title>
   <meta name="theme-color" content="#141414" />
@@ -31,7 +31,7 @@
       } catch {}
     })();
   </script>
-  <link rel="stylesheet" href="./style-1dbd4ac39e958f6d.css" integrity="sha384-b4AnPAgHrSuSw6VKqQEEHMU58Xl5jlLtk62EaUbL1fR1Y/GkbHORlK2UdFe41BWu"/>
+  <link rel="stylesheet" href="./style-5a45d831476c0aea.css" integrity="sha384-4qYYRCM0NBkSnobIbRDwYdv7Y+Xc7DqaI/A+ZibBkXWCuSEkx7OAf769U+F4L+H7"/>
   
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   
@@ -41,14 +41,14 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   
 <script type="module">
-import init, * as bindings from './tennotracker-2de491d3d05fed53.js';
+import init, * as bindings from './tennotracker-521e4338a97cd065.js';
 
 window.wasmBindings = bindings;
 
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: './tennotracker-7fbb1128019b8d00_bg.wasm' });
+    wasm = await init({ module_or_path: './tennotracker-62e6e987ad228d3e_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -59,7 +59,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
 
 </script>
   <script>
-    // Home screen, offline use and notifications. The app calls these (see src/app.rs).
+    // Home screen and offline use. The app calls these (see src/app.rs).
     (() => {
       // Keeps the files for offline use. Without it, as in a private window, the page works as before.
       navigator.serviceWorker?.register("sw.js").catch(() => {});
@@ -76,53 +76,18 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       addEventListener("appinstalled", () => { offer = null; changed(); });
       const installed = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
       const apple = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-      const KEY = "tennotracker-push";
-      const saved = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
-      const worker = () => Promise.race([navigator.serviceWorker.ready,
-        new Promise((_, fail) => setTimeout(() => fail(new Error("no service worker")), 10000))]);
-
       window.tennoApp = {
         // "installed", "button" (the browser offers it), "apple" or "menu".
         install: () => installed() ? "installed" : offer ? "button" : apple() ? "apple" : "menu",
         prompt: () => { offer?.prompt(); offer = null; changed(); },
-        // "on", "ask", "blocked", "home" (iPhone and iPad need the home screen first) or "none".
-        notices: () => !("Notification" in window) ? (apple() && !installed() ? "home" : "none")
-          : Notification.permission === "granted" ? "on" : Notification.permission === "denied" ? "blocked" : "ask",
-        allow: async () => { try { await Notification.requestPermission(); } catch {} changed(); },
-        notify: async (title, body, tag) => {
-          const active = (await navigator.serviceWorker?.getRegistration())?.active;
-          if (active) active.postMessage({ notice: { title, body, tag } });
-          else try { new Notification(title, { body, tag }); } catch {}
-        },
-        // The code that lets the GitHub job push to this device: where to send, and the key to sign with.
-        code: async (kinds) => {
-          const push = (await worker()).pushManager;
-          let subscription = await push.getSubscription();
-          let kept = saved();
-          if (!subscription || kept?.endpoint !== subscription.endpoint) {
-            const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"]);
-            const key = (await crypto.subtle.exportKey("jwk", pair.privateKey)).d;
-            await subscription?.unsubscribe();
-            subscription = await push.subscribe({ userVisibleOnly: true,
-              applicationServerKey: await crypto.subtle.exportKey("raw", pair.publicKey) });
-            kept = { key, endpoint: subscription.endpoint };
-          }
-          localStorage.setItem(KEY, JSON.stringify({ ...kept, kinds }));
-          return JSON.stringify({ subscription: subscription.toJSON(), key: kept.key, kinds: kinds.split(",").filter(Boolean) });
-        },
-        // The kinds in the last code made here, or nothing if none has been.
-        coded: () => saved()?.kinds,
-        copy: (text) => navigator.clipboard.writeText(text),
-        forget: async () => {
-          try {
-            localStorage.removeItem(KEY);
-            await (await (await navigator.serviceWorker?.getRegistration())?.pushManager.getSubscription())?.unsubscribe();
-          } catch {}
-          changed();
-        },
       };
-      // Permission can be changed in the browser's own settings while the page is away.
-      addEventListener("visibilitychange", () => { if (!document.hidden) changed(); });
+
+      // Notifications came with 1.2.2 and have been taken out. Clear what they saved on a device that tried them.
+      // Nothing sends to a leftover push subscription any more, and asking for it on every load stalls WebKit.
+      try {
+        localStorage.removeItem("tennotracker-push");
+        localStorage.removeItem("tennotracker-told");
+      } catch {}
     })();
   </script>
   <script>
@@ -419,6 +384,6 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         .observe(document.documentElement, { subtree: true, childList: true, attributeFilter: ["style", "class"] });
     })();
   </script>
-<link rel="modulepreload" href="./tennotracker-2de491d3d05fed53.js" crossorigin="anonymous" integrity="sha384-lXzuR/MHNqWHShBsSVukgUkRxQtoKyZd/YsJJ/5oLT7fM463nlV73fhILLhBExYN"><link rel="preload" href="./tennotracker-7fbb1128019b8d00_bg.wasm" crossorigin="anonymous" integrity="sha384-5SLIVuhGWBhrcq0LIDqBr3t+kvJo+3cVhb/x5VfWxfnLwgaPHPZPNqFc7ZnOrrGR" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="./tennotracker-521e4338a97cd065.js" crossorigin="anonymous" integrity="sha384-4LUJz0uz76nDc3UMEq1CMmy2i9/rRkBXhjxqyDoxvwL5d8b7kNWOp9915glL+Xbk"><link rel="preload" href="./tennotracker-62e6e987ad228d3e_bg.wasm" crossorigin="anonymous" integrity="sha384-EIT9MV+136B79eaWdxxhSpg3erACtSHygirRaFiRQlRAp/z7k0u6EPidYKhtale1" as="fetch" type="application/wasm"></head>
 <body></body>
 </html>

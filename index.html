@@ -40,7 +40,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link data-trunk rel="rust" data-wasm-opt="z" />
   <script>
-    // Home screen, offline use and notifications. The app calls these (see src/app.rs).
+    // Home screen and offline use. The app calls these (see src/app.rs).
     (() => {
       // Keeps the files for offline use. Without it, as in a private window, the page works as before.
       navigator.serviceWorker?.register("sw.js").catch(() => {});
@@ -57,53 +57,18 @@
       addEventListener("appinstalled", () => { offer = null; changed(); });
       const installed = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
       const apple = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-      const KEY = "tennotracker-push";
-      const saved = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
-      const worker = () => Promise.race([navigator.serviceWorker.ready,
-        new Promise((_, fail) => setTimeout(() => fail(new Error("no service worker")), 10000))]);
-
       window.tennoApp = {
         // "installed", "button" (the browser offers it), "apple" or "menu".
         install: () => installed() ? "installed" : offer ? "button" : apple() ? "apple" : "menu",
         prompt: () => { offer?.prompt(); offer = null; changed(); },
-        // "on", "ask", "blocked", "home" (iPhone and iPad need the home screen first) or "none".
-        notices: () => !("Notification" in window) ? (apple() && !installed() ? "home" : "none")
-          : Notification.permission === "granted" ? "on" : Notification.permission === "denied" ? "blocked" : "ask",
-        allow: async () => { try { await Notification.requestPermission(); } catch {} changed(); },
-        notify: async (title, body, tag) => {
-          const active = (await navigator.serviceWorker?.getRegistration())?.active;
-          if (active) active.postMessage({ notice: { title, body, tag } });
-          else try { new Notification(title, { body, tag }); } catch {}
-        },
-        // The code that lets the GitHub job push to this device: where to send, and the key to sign with.
-        code: async (kinds) => {
-          const push = (await worker()).pushManager;
-          let subscription = await push.getSubscription();
-          let kept = saved();
-          if (!subscription || kept?.endpoint !== subscription.endpoint) {
-            const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"]);
-            const key = (await crypto.subtle.exportKey("jwk", pair.privateKey)).d;
-            await subscription?.unsubscribe();
-            subscription = await push.subscribe({ userVisibleOnly: true,
-              applicationServerKey: await crypto.subtle.exportKey("raw", pair.publicKey) });
-            kept = { key, endpoint: subscription.endpoint };
-          }
-          localStorage.setItem(KEY, JSON.stringify({ ...kept, kinds }));
-          return JSON.stringify({ subscription: subscription.toJSON(), key: kept.key, kinds: kinds.split(",").filter(Boolean) });
-        },
-        // The kinds in the last code made here, or nothing if none has been.
-        coded: () => saved()?.kinds,
-        copy: (text) => navigator.clipboard.writeText(text),
-        forget: async () => {
-          try {
-            localStorage.removeItem(KEY);
-            await (await (await navigator.serviceWorker?.getRegistration())?.pushManager.getSubscription())?.unsubscribe();
-          } catch {}
-          changed();
-        },
       };
-      // Permission can be changed in the browser's own settings while the page is away.
-      addEventListener("visibilitychange", () => { if (!document.hidden) changed(); });
+
+      // Notifications came with 1.2.2 and have been taken out. Clear what they saved on a device that tried them.
+      // Nothing sends to a leftover push subscription any more, and asking for it on every load stalls WebKit.
+      try {
+        localStorage.removeItem("tennotracker-push");
+        localStorage.removeItem("tennotracker-told");
+      } catch {}
     })();
   </script>
   <script>

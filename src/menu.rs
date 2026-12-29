@@ -1,6 +1,5 @@
 //! Top-right controls (theme, settings) and the consistency summary.
 
-use crate::notify::{Kind, TOLD_KEY};
 use crate::reset::*;
 use crate::{STORAGE_KEY, State, app, groups, stats, storage, tally};
 use leptos::prelude::*;
@@ -146,137 +145,17 @@ fn pick(state: RwSignal<State>, x: i32, y: i32) {
     state.update(|s| s.accent = Some(wheel_color(x as f64, y as f64)));
 }
 
-/// What the browser allows, and what has been set up on this device.
-#[derive(Clone, PartialEq)]
-struct Device {
-    install: String,
-    notices: String,
-    coded: Option<String>,
-}
-
-fn device() -> Device {
-    Device {
-        install: app::install_state().unwrap_or_default(),
-        notices: app::notice_state().unwrap_or_default(),
-        coded: app::coded().ok().flatten(),
-    }
-}
-
-/// The kinds of notice switched on, as a setup code carries them.
-fn kinds(s: &State) -> String {
-    Kind::ALL.iter().filter(|&&k| s.wants(k)).map(|k| k.name()).collect::<Vec<_>>().join(",")
-}
-
-/// Waits for one of the page's helpers, giving its answer as text, or `None` if it failed.
-async fn answer(call: Result<js_sys::Promise, wasm_bindgen::JsValue>) -> Option<String> {
-    let value = JsFuture::from(call.ok()?).await.ok()?;
-    Some(value.as_string().unwrap_or_default())
-}
-
-/// Settings: a switch for each kind of notice, and the code for getting them with the tracker closed.
-fn notifications(state: RwSignal<State>, device: RwSignal<Device>) -> impl IntoView {
-    let allowed = move || device.with(|d| d.notices == "on");
-    let code = RwSignal::new(None::<String>);
-    let note = RwSignal::new("");
-    let making = RwSignal::new(false);
-    let ask = move |_| {
-        // Start from a clean look, so that nothing old is announced the moment they are turned on.
-        if let Some(s) = storage() {
-            let _ = s.remove_item(TOLD_KEY);
-        }
-        let _ = app::allow();
-    };
-    let make = move |_| {
-        if making.get_untracked() {
-            return;
-        }
-        making.set(true);
-        note.set("");
-        let wanted = state.with_untracked(kinds);
-        wasm_bindgen_futures::spawn_local(async move {
-            let made = answer(app::code(&wanted)).await;
-            if made.is_none() {
-                note.try_set("Could not make a code. This browser or connection does not allow push.");
-            }
-            code.try_set(made);
-            making.try_set(false);
-            device.try_set(self::device());
-        });
-    };
-    let copy = move |_| {
-        let Some(text) = code.get_untracked() else { return };
-        // Asked for straight from the press: some browsers allow the clipboard at no other time.
-        let call = app::copy(&text);
-        wasm_bindgen_futures::spawn_local(async move {
-            note.try_set(if answer(call).await.is_some() { "Copied." } else { "Could not copy. Select the code and copy it yourself." });
-        });
-    };
-    let switch = move |label: &'static str, kind: Kind| {
-        view! {
-            <label class="mono">
-                <input type="checkbox" role="switch" disabled=move || !allowed()
-                    prop:checked=move || state.with(|s| s.wants(kind))
-                    on:change:target=move |ev| {
-                        let off = !ev.target().checked();
-                        state.update(|s| match kind {
-                            Kind::Reset => s.quiet_resets = off,
-                            Kind::Baro => s.quiet_baro = off,
-                            Kind::Alerts => s.quiet_alerts = off,
-                        });
-                    } />
-                <span>{label}</span>
-            </label>
-        }
-    };
-    let changed = move || {
-        device.with(|d| d.coded.as_ref().is_some_and(|c| *c != state.with(kinds)))
-    };
-    view! {
-        <h2 class="apart">"Notifications"</h2>
-        <p>{move || device.with(|d| match d.notices.as_str() {
-            "on" => "Sent while Tenno Tracker is open or running in the background.",
-            "ask" => "Get a notice for resets, Baro Ki'Teer and new alerts.",
-            "blocked" => "Notifications are blocked for this site. Allow them in your browser's settings for the site.",
-            "home" => "On iPhone and iPad, add Tenno Tracker to your home screen first, then open it from there.",
-            _ => "This browser can't show notifications.",
-        })}</p>
-        {move || device.with(|d| d.notices == "ask").then(|| view! {
-            <div class="row"><button type="button" class="act" on:click=ask>"Turn On Notifications"</button></div>
-        })}
-        <div class="effects">
-            {switch("Daily and Weekly Resets", Kind::Reset)}
-            {switch("Baro Ki'Teer", Kind::Baro)}
-            {switch("New Alerts", Kind::Alerts)}
-        </div>
-        <details class="dropdown" style:display=move || if allowed() { "" } else { "none" }>
-            <summary>"While the Tracker Is Closed"</summary>
-            <p>"A scheduled GitHub job can send these with the tracker closed. Only the owner of the site's repository can set it up."</p>
-            <div class="row">
-                <button type="button" class="act" on:click=make>{move || if making.get() { "Making…" } else { "Make Setup Code" }}</button>
-            </div>
-            {move || code.get().map(|c| view! {
-                <textarea readonly rows="4" aria-label="Setup code" spellcheck="false" prop:value=c></textarea>
-                <div class="row"><button type="button" class="act" on:click=copy>"Copy Code"</button></div>
-                <p>"On GitHub, open the repository's Settings, then Secrets and variables, then Actions. Add a repository secret named PUSH_DEVICE_1 and paste the code. Use PUSH_DEVICE_2 or PUSH_DEVICE_3 for other devices."</p>
-                <p>"Treat the code like a password."</p>
-            })}
-            <p role="status">{note}</p>
-            <p>{move || changed().then_some("These switches have changed since this device's code was made. Make it again and replace the secret.")}</p>
-        </details>
-    }
-}
-
 /// Settings: putting the tracker on the home screen.
-fn install(device: RwSignal<Device>) -> impl IntoView {
+fn install(how: RwSignal<String>) -> impl IntoView {
     view! {
         <h2 class="apart">"App"</h2>
-        <p>{move || device.with(|d| match d.install.as_str() {
+        <p>{move || how.with(|h| match h.as_str() {
             "installed" => "Installed. It opens without a connection too.",
             "button" => "Add Tenno Tracker to your home screen. It opens without a connection too.",
             "apple" => "To install on iPhone or iPad, open this page in Safari, tap Share, then Add to Home Screen. It opens without a connection too.",
             _ => "To install, choose Install or Add to Home Screen in your browser's menu. The tracker opens without a connection too.",
         })}</p>
-        {move || device.with(|d| d.install == "button").then(|| view! {
+        {move || how.with(|h| h == "button").then(|| view! {
             <div class="row"><button type="button" class="act" on:click=|_| { let _ = app::prompt_install(); }>"Install App"</button></div>
         })}
     }
@@ -295,12 +174,12 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
     let themes = NodeRef::<leptos::html::Div>::new();
     let gear = NodeRef::<leptos::html::Button>::new();
     // Asked again whenever Settings opens, or the page says something has changed.
-    let this_device = RwSignal::new(device());
-    window_event_listener(leptos::ev::Custom::<leptos::ev::Event>::new("tenno-app"), move |_| this_device.set(device()));
+    let installing = RwSignal::new(String::new());
+    let ask = move || installing.set(app::install_state().unwrap_or_default());
+    window_event_listener(leptos::ev::Custom::<leptos::ev::Event>::new("tenno-app"), move |_| ask());
     Effect::new(move |_| {
-        if open.get() {
-            this_device.set(device());
-        }
+        open.track();
+        ask();
     });
     // A press anywhere else closes the theme control. Safari gives tapped buttons no focus, so
     // losing it cannot be relied on.
@@ -340,10 +219,7 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
         if let Some(s) = storage() {
             let _ = s.remove_item(THEME_KEY);
             let _ = s.remove_item(crate::DAMAGED_KEY);
-            let _ = s.remove_item(TOLD_KEY);
         }
-        // The setup code and its subscription go too.
-        let _ = app::forget();
         health.damaged.set(None);
         health.writable.set(true);
         confirm.set(false);
@@ -516,8 +392,7 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
                             <span>"Animations"</span>
                         </label>
                     </div>
-                    {notifications(state, this_device)}
-                    {install(this_device)}
+                    {install(installing)}
                     <details class="dropdown">
                         <summary>"Show or Hide Tasks"</summary>
                         {tasks()}

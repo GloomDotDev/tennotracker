@@ -182,11 +182,6 @@ nav button.wide .left { position: absolute; right: 10px; bottom: 6px; }
 .panel h2.apart { margin-top: 12px; }
 .panel p { margin: 4px 0 8px; color: var(--mute); font-size: var(--fs-m); }
 .panel p:empty { display: none; }
-.panel textarea { width: 100%; margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--rim); border-radius: var(--radius); background: var(--well); color: var(--ink);
-  font: 500 var(--fs-s)/1.35 ui-monospace, monospace; word-break: break-all; resize: none; }
-.panel .effects + .dropdown { margin-bottom: 4px; }
-.mono:has(input:disabled) { opacity: .5; }
-.mono input:disabled { cursor: default; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .act, .add button, .add input, .search input { height: var(--control); border: 1px solid var(--rim); border-radius: var(--radius); background: var(--face); padding: 0 12px; }
 .act, .add > button, .pick { box-shadow: var(--raised); font-weight: 600; font-size: var(--fs-m); }

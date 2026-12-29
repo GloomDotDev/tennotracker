@@ -4,7 +4,6 @@ mod heat;
 mod pledge;
 mod live;
 mod menu;
-mod notify;
 mod reset;
 mod search;
 mod stats;
@@ -62,54 +61,6 @@ struct State {
     done_alerts: BTreeSet<String>,
     /// When "Check Now" was last pressed, saved so that reloading does not reset the wait.
     pressed_check: i64,
-    /// Kinds of notification switched off. All are on once the browser allows notifications.
-    quiet_resets: bool,
-    quiet_baro: bool,
-    quiet_alerts: bool,
-}
-
-impl State {
-    fn wants(&self, kind: notify::Kind) -> bool {
-        !match kind {
-            notify::Kind::Reset => self.quiet_resets,
-            notify::Kind::Baro => self.quiet_baro,
-            notify::Kind::Alerts => self.quiet_alerts,
-        }
-    }
-}
-
-/// Shows whatever has happened since this device was last told, if the browser allows notifications.
-fn announce(state: RwSignal<State>, now: i64) {
-    if app::notice_state().ok().as_deref() != Some("on") {
-        return;
-    }
-    let Some(store) = storage() else { return };
-    // Read each time: another tab may have announced it already.
-    let mut told: notify::Told =
-        store.get_item(notify::TOLD_KEY).ok().flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    let before = told.clone();
-    let live = live::get();
-    let relay = live.baro.as_ref().filter(|b| now >= b.arrives && now < b.leaves).map_or("", |b| b.relay.as_str());
-    let baro = baro_here(now).then(|| (relay, ends_at(Reset::Baro, now)));
-    let notices = state.with_untracked(|s| {
-        let seen: BTreeSet<&str> =
-            s.seen_alerts.iter().chain(&s.done_alerts).chain(&s.hidden_alerts).map(String::as_str).collect();
-        let mut notices = notify::due(&mut told, now, baro, live.alerts.as_deref(), &seen);
-        notices.retain(|n| s.wants(n.kind));
-        notices
-    });
-    if told != before
-        && let Ok(raw) = serde_json::to_string(&told)
-    {
-        let _ = store.set_item(notify::TOLD_KEY, &raw);
-    }
-    for n in notices {
-        if let Ok(sent) = app::notify(&n.title, &n.body, &n.tag) {
-            wasm_bindgen_futures::spawn_local(async move {
-                let _ = wasm_bindgen_futures::JsFuture::from(sent).await;
-            });
-        }
-    }
 }
 
 /// How long a ticked task takes to fade before it moves to Completed.
@@ -684,7 +635,6 @@ fn App() -> impl IntoView {
         swapping.0.set(None);
     });
     set_interval(move || now.set(now_ms()), Duration::from_secs(1));
-    Effect::new(move |_| announce(state, now.get()));
     live::refresh();
     set_interval(live::refresh, Duration::from_secs(300));
     // A tab left in the background is throttled: catch up at once on coming back to it.

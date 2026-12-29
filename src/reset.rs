@@ -93,12 +93,6 @@ pub fn next_reset(r: Reset, now: i64) -> i64 {
     start(r, period(r, now) + 1)
 }
 
-/// Which of Baro's visits `now` belongs to, counting each as the fortnight around it, so that an arrival
-/// shifted by a few days keeps its number.
-pub fn baro_visit(now: i64) -> i64 {
-    (now.div_euclid(MS_DAY) - BARO_ANCHOR_DAY + 7).div_euclid(14)
-}
-
 /// If Baro is in a relay at `now`, the time he leaves.
 pub fn baro_leaves(now: i64) -> Option<i64> {
     let leaves = start(Reset::Baro, period(Reset::Baro, now)) + 2 * MS_DAY;

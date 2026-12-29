@@ -1,9 +1,7 @@
-// Offline use and notifications. postbuild.py fills in the files to keep and a fingerprint of them, so
+// Offline use. postbuild.py fills in the files to keep and a fingerprint of them, so
 // every release gets its own cache and the one before it is thrown away.
 const CACHE = "tennotracker-" + "__VERSION__";
 const FILES = __FILES__;
-// What has been announced, so that an open page and a push do not both ring. Kept from release to release.
-const TOLD = "tt-told";
 
 self.addEventListener("install", (e) => {
   e.waitUntil((async () => {
@@ -19,6 +17,8 @@ self.addEventListener("activate", (e) => {
     // Only this site's caches: the owner's other github.io pages share the storage.
     const old = (await caches.keys()).filter((name) => name.startsWith("tennotracker-") && name !== CACHE);
     await Promise.all(old.map((name) => caches.delete(name)));
+    // Left by notifications, which have been taken out.
+    await caches.delete("tt-told");
     await self.clients.claim();
   })());
 });
@@ -45,35 +45,3 @@ async function page(request) {
   }
   return (await caches.match("./", { cacheName: CACHE })) ?? fetch(request);
 }
-
-// Notices from an open page, and pushed ones from the GitHub job (push/send.py).
-self.addEventListener("message", (e) => {
-  if (e.data?.notice) e.waitUntil(announce(e.data.notice, false));
-});
-self.addEventListener("push", (e) => {
-  let notice = {};
-  try { notice = e.data.json(); } catch {}
-  e.waitUntil(announce(notice, true));
-});
-
-async function announce({ title, body, tag }, pushed) {
-  const told = await caches.open(TOLD);
-  const mark = tag && new Request("told/" + encodeURIComponent(tag));
-  const again = Boolean(mark && (await told.match(mark)));
-  // A push has to show something, so a repeat from there is shown without a sound.
-  if (again && !pushed) return;
-  if (mark) await told.put(mark, new Response(""));
-  await Promise.all((await told.keys()).slice(0, -100).map((old) => told.delete(old)));
-  await self.registration.showNotification(String(title || "Tenno Tracker"), {
-    body: String(body || ""), tag: tag || undefined, silent: again, icon: "icons/icon-192.png", badge: "icons/badge-96.png",
-  });
-}
-
-self.addEventListener("notificationclick", (e) => {
-  e.notification.close();
-  e.waitUntil((async () => {
-    const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    const here = open.find((client) => client.url.startsWith(self.registration.scope));
-    return here ? here.focus() : self.clients.openWindow("./");
-  })());
-});
