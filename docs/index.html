@@ -2,7 +2,7 @@
 <html lang="en" data-mono>
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-Py/F8bL41uk9DnVKY0yzGD+cOcZD9kO3f22ggOdS4DY=' 'sha256-LpAW7eBHDI9P4JOTr+Zc1Het9mCQ/ZLepLLo+8NvIPU=' 'sha256-6o4lQNxa+IPWCsduEioTIJcZNkL9p+OSFXfjee+hb9U=' 'sha256-A8rLP3FcZTLE/KdeL0t4Mxr1KPdYyV7k7aK0bdE1OAw=' 'sha256-5p5bqIchi3fNZuDE5iaJZaeVJR7zXrBR0aUljKh4BUg='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.warframestat.us https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-Py/F8bL41uk9DnVKY0yzGD+cOcZD9kO3f22ggOdS4DY=' 'sha256-hVl7Qui9p9sb2P0QciSjPcCdhJYyhC4kj+JyHtSP0zQ=' 'sha256-6o4lQNxa+IPWCsduEioTIJcZNkL9p+OSFXfjee+hb9U=' 'sha256-ndMEJ6UYIctEJisgZHyVbTWBFyvBsAvkMvdHXQe74Ms=' 'sha256-5p5bqIchi3fNZuDE5iaJZaeVJR7zXrBR0aUljKh4BUg='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.warframestat.us https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Tenno Tracker</title>
   <meta name="theme-color" content="#141414" />
@@ -31,7 +31,7 @@
       } catch {}
     })();
   </script>
-  <link rel="stylesheet" href="./style-ad6d3782311eee60.css" integrity="sha384-HayiCaGiUIBr5tvcV7VNUfxKs9LG0/hao6qVNq7PdFHuMz0AU5GEniCJjHgt9OWN"/>
+  <link rel="stylesheet" href="./style-419b36fad669f3a4.css" integrity="sha384-2X7czIaB21yzP4VBJTGUlKIV2PQh+iakvmaUP/1JTpD6e1z8e6jk0OzMwYIXU+C5"/>
   
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   
@@ -41,14 +41,14 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   
 <script type="module">
-import init, * as bindings from './tennotracker-740a36d97354bf41.js';
+import init, * as bindings from './tennotracker-8b3af06d2cef66f3.js';
 
 window.wasmBindings = bindings;
 
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: './tennotracker-c21d7a3598c5a7ba_bg.wasm' });
+    wasm = await init({ module_or_path: './tennotracker-446e722e02380d9c_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -269,9 +269,12 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         // Picked from the open menu rather than stepped to with an arrow: the new page pops into view.
         if (!dir) {
           const origin = { transformOrigin: "50% 80px" };
-          requestAnimationFrame(() => document.querySelector(".board").animate(
-            [{ scale: .9, opacity: 0, ...origin }, { scale: 1, opacity: 1, ...origin }],
-            { duration: 260, easing: "cubic-bezier(.3, 1.35, .5, 1)" }));
+          requestAnimationFrame(() => {
+            document.querySelector(".board").animate([{ scale: .9, opacity: 0, ...origin }, { scale: 1, opacity: 1, ...origin }],
+              { duration: 260, easing: "cubic-bezier(.3, 1.35, .5, 1)" });
+            // What sits under the list arrives with it rather than leaping to its new place.
+            for (const el of pieces().slice(1)) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: "ease-out" });
+          });
           return;
         }
         // A still copy of the page being left, each piece held where it was on screen.
@@ -345,7 +348,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
     // and after: rows glide to their new places, newcomers fade in, leavers fade out and another page rises
     // into view. When a row leaves by itself, at the end of its fade, the rows under it glide up.
     (() => {
-      const WHAT = ".pinned li, .pinhead, .board .boardhead, .board li, .board h3, .board .empty, .board .pledge, .board .swap, .board .change, .content > .tools, .content > .add, .choices, main > .version";
+      const WHAT = ".pinned li, .pinhead, .board .boardhead, .board .boardhead p, .board li, .board h3, .board .empty, .board .pledge, .board .swap, .board .change, .content > .tools, .content > .add, .choices, main > .version";
       const MOVE = { duration: 280, easing: "cubic-bezier(.22, .8, .24, 1)" };
       let before = null;
       // Which page is showing: its heading, and the menu entry that is on.
@@ -406,12 +409,20 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       // Settings is taller on some pages than others. It eases from one height to the next.
       const resize = (e) => {
         const panel = document.querySelector(".panel.open");
-        if (!panel || still() || (e.type === "keydown" ? e.key !== "Escape" : !e.target.closest?.(".panel .setrow, .panel .back"))) return;
-        const from = panel.offsetHeight;
+        if (!panel || still() || (e.type === "keydown" ? e.key !== "Escape" : !panel.contains(e.target))) return;
+        const head = panel.querySelector(".sethead");
+        const from = panel.offsetHeight, top = head.offsetHeight;
         requestAnimationFrame(() => {
-          panel.getAnimations().forEach((a) => a.id === "grow" && a.cancel());
-          const to = panel.offsetHeight;
-          if (panel.classList.contains("open") && Math.abs(to - from) > 1) panel.animate([{ height: `${from}px` }, { height: `${to}px` }], MOVE).id = "grow";
+          for (const el of [panel, head]) el.getAnimations().forEach((a) => a.id === "grow" && a.cancel());
+          // Its heading is a different height on the list from on a page, so that eases too.
+          const to = panel.offsetHeight, tall = head.offsetHeight;
+          if (panel.classList.contains("open") && Math.abs(tall - top) > 1) head.animate([{ height: `${top}px` }, { height: `${tall}px` }], MOVE).id = "grow";
+          // No scrollbar while it is between two sizes.
+          if (!panel.classList.contains("open") || Math.abs(to - from) <= 1) return;
+          const run = panel.animate([{ height: `${from}px`, overflow: "hidden" }, { height: `${to}px`, overflow: "hidden" }], MOVE);
+          run.id = "grow";
+          // Where the page is too long to show at once, bring what has focus into view when it has finished.
+          run.finished.then(() => panel.contains(document.activeElement) && document.activeElement.scrollIntoView({ block: "nearest" }), () => {});
         });
       };
       addEventListener("click", resize, true);
@@ -444,6 +455,12 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         if (where() !== was.where) {
           settle(board);
           flow(board, [{ opacity: 0, translate: "0 10px", offset: 0 }], { duration: 240, easing: "ease-out" });
+          // What sits under the list arrives with it rather than leaping to its new place.
+          for (const [key, { el, box }] of snapshot()) {
+            if (!el.matches(".content > .tools, .content > .add, main > .version")) continue;
+            const old = was.all.get(key);
+            if (!old || Math.abs(old.box.top - box.top) > 8) flow(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: "ease-out", delay: 90, fill: "backwards" });
+          }
           return;
         }
         if (board.querySelector("li.risen")) return;
@@ -503,7 +520,8 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         }
       };
       const note = (e) => {
-        if (before || still() || !document.querySelector(".board")) return;
+        // A slider reports every step of a drag, and moves nothing on the page: not worth measuring.
+        if (before || still() || e?.target?.type === "range" || !document.querySelector(".board")) return;
         const tray = priority();
         before = { where: where(), all: snapshot(), star: !!e?.target.closest?.(".tick.star"), tray, trayBox: tray?.getBoundingClientRect(), trayCount: tray?.querySelector(".pinhead span")?.textContent,
           room: tray ? tray.offsetHeight + parseFloat(getComputedStyle(tray).marginBottom) : 0 };
@@ -613,7 +631,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         .observe(document.documentElement, { subtree: true, childList: true, attributeFilter: ["style", "class"] });
     })();
   </script>
-<link rel="modulepreload" href="./tennotracker-740a36d97354bf41.js" crossorigin="anonymous" integrity="sha384-WlYtAQtfol6Y1iW2uJpwPV2cg8l/0zf1fMIn4XD6mpzNW8RESk6iROhOecPZhLRR"><link rel="preload" href="./tennotracker-c21d7a3598c5a7ba_bg.wasm" crossorigin="anonymous" integrity="sha384-azkemHq98toT0VDQ3b5dV5z8NavoIr+7sUZC9t9Vpq3aK+UZ+VIPGcZzZ7q2TOvj" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="./tennotracker-8b3af06d2cef66f3.js" crossorigin="anonymous" integrity="sha384-+xfBDqiu4drFV9t2ziP7DBIhRsGi8DcK8wCiW7aMiULIMPs1O0/ruvN/8CNtZZdP"><link rel="preload" href="./tennotracker-446e722e02380d9c_bg.wasm" crossorigin="anonymous" integrity="sha384-jh0BS12K6Zuyw+Py0fdE9H18sN1Z6JoqCl6i8oyDCTFuj2o6XvKeSOvgl7hAazWW" as="fetch" type="application/wasm"></head>
 <body>
   <!-- Shown instead of the app where WebAssembly is switched off, which iOS Lockdown Mode does.
        Plain on purpose: Lockdown Mode also blocks web fonts, and nothing here needs the app. -->

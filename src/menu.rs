@@ -131,6 +131,8 @@ pub fn Summary(state: RwSignal<State>, now: RwSignal<i64>) -> impl IntoView {
 
 /// How long the open theme control waits after the pointer leaves it.
 const LINGER: std::time::Duration = std::time::Duration::from_millis(1500);
+/// How long Settings takes to shrink away; matches `.panel` in the stylesheet.
+const SHUTTING: std::time::Duration = std::time::Duration::from_millis(220);
 /// The longest the fold waits for the colours.
 const COLOURS: std::time::Duration = std::time::Duration::from_millis(1000);
 
@@ -155,8 +157,11 @@ fn wheel_spot((hue, chroma): (u16, u16)) -> (f64, f64) {
 /// The default highlight, as near as the wheel can say it.
 const DEFAULT_SPOT: (u16, u16) = (295, 90);
 
-fn pick(state: RwSignal<State>, x: i32, y: i32) {
-    state.update(|s| s.accent = Some(wheel_color(x as f64, y as f64)));
+/// The colour under the pointer. It may be past the rim, where the strength is as high as it goes.
+fn aim(wheel: NodeRef<leptos::html::Div>, ev: &web_sys::PointerEvent) -> Option<(u16, u16)> {
+    let at = wheel.get_untracked()?.get_bounding_client_rect();
+    let across = |p: i32, from: f64, size: f64| (f64::from(p) - from) * WHEEL / size;
+    (at.width() > 0.0).then(|| wheel_color(across(ev.client_x(), at.left(), at.width()), across(ev.client_y(), at.top(), at.height())))
 }
 
 /// The pages of Settings: the main list, and one for each thing in it.
@@ -208,14 +213,38 @@ fn said(state: RwSignal<State>, page: Page) -> String {
             let on = |off: bool| if off { "off" } else { "on" };
             format!("Stars {}, animations {}", on(s.stars_off), on(s.still))
         }
-        Page::Tasks => match s.hidden.len() + s.hidden_sections.len() {
-            0 => "Everything is showing".to_string(),
-            n => format!("{n} hidden"),
+        Page::Tasks => match showing(s) {
+            (shown, all) if shown == all => "Everything is showing".to_string(),
+            (shown, all) => format!("{shown} of {all} showing"),
         },
         Page::Memory => "Export, import or reset".to_string(),
         Page::App => "Home screen and offline use".to_string(),
         Page::Home => String::new(),
     })
+}
+
+/// How many tasks are on show, of all that could be. The pledge syndicates are never hidden, so are left out.
+fn showing(s: &State) -> (usize, usize) {
+    let hidden = crate::hidden_ids(s);
+    let all = groups(s).into_iter().flat_map(|g| g.items).filter(|i| !crate::pledge::is_syndicate(&i.id));
+    all.fold((0, 0), |(shown, total), i| (shown + usize::from(!hidden.contains(&i.id)), total + 1))
+}
+
+/// The picture on each entry in the main list. Two of them show the setting itself.
+fn art(state: RwSignal<State>, page: Page) -> impl IntoView {
+    match page {
+        // Filled with the colour in use, by the stylesheet.
+        Page::Color => view! { <span class="art swatch" aria-hidden="true"></span> }.into_any(),
+        Page::Effects => view! { <span class="art sample-sky" aria-hidden="true"><i></i><i></i><i></i></span> }.into_any(),
+        Page::Tasks => view! {
+            <span class="art meter" aria-hidden="true" style:--shown=move || {
+                let (shown, all) = state.with(showing);
+                format!("{}%", stats::percent(shown, all))
+            }><b>{move || state.with(showing).0}</b></span>
+        }
+        .into_any(),
+        _ => view! { <span class="art ico" aria-hidden="true" inner_html=page.icon()></span> }.into_any(),
+    }
 }
 
 /// Puts the keyboard on the first element that matches, once it has been drawn.
@@ -226,7 +255,11 @@ fn focus_soon(selector: String) {
             .and_then(|d| d.query_selector(&selector).ok().flatten())
             .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok());
         if let Some(element) = found {
-            let _ = element.focus();
+            // Without scrolling to it: Settings may still be part-way to its new height, and would lurch.
+            // It is brought into view once that is done, where it needs to be.
+            let still = web_sys::FocusOptions::new();
+            still.set_prevent_scroll(true);
+            let _ = element.focus_with_options(&still);
         }
     });
 }
@@ -253,6 +286,35 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
     let confirm = RwSignal::new(false);
     let message = RwSignal::new("");
     let themes_open = RwSignal::new(false);
+    // The dimming behind Settings stays until it has faded, so that it leaves with the panel.
+    let dimmed = RwSignal::new(false);
+    Effect::new(move |_| {
+        if open.get() {
+            if !dimmed.get_untracked() {
+                dimmed.set(true);
+            }
+        } else if dimmed.get_untracked() {
+            set_timeout(move || if open.try_get_untracked() == Some(false) { let _ = dimmed.try_set(false); }, SHUTTING);
+        }
+    });
+    // The colour being dragged, on the wheel or a slider. Only Settings wears it until it is let go:
+    // recolouring and saving the whole page at every movement is what made the wheel stutter.
+    let draft = RwSignal::new(None::<(u16, u16)>);
+    let wheel = NodeRef::<leptos::html::Div>::new();
+    let chosen = move || draft.get().or_else(|| state.with(|s| s.accent));
+    let held = move || draft.get_untracked().or_else(|| state.with_untracked(|s| s.accent));
+    let let_go = move || {
+        if let Some(c) = draft.get_untracked() {
+            draft.set(None);
+            state.update(|s| s.accent = Some(c));
+        }
+    };
+    // The page can be left from the keyboard while the colour is still held.
+    Effect::new(move |_| {
+        if !open.get() || page.get() != Page::Color {
+            let_go();
+        }
+    });
     // What an import replaced, so that it can be put back.
     let replaced = StoredValue::new(None::<(State, Theme)>);
     let undoable = RwSignal::new(false);
@@ -370,6 +432,7 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
             }
         }).collect_view()
     };
+    let listing = Memo::new(move |_| dimmed.get() && page.get() == Page::Tasks);
     view! {
         <div class="controls">
             <div class="themes" node_ref=themes class:open=move || themes_open.get() role="group" aria-label="Appearance"
@@ -424,9 +487,12 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
                 }
                 inner_html=GEAR></button>
             // Catches a click anywhere else, so it closes Settings and does nothing more.
-            {move || open.get().then(|| view! { <div class="catch" on:click=move |_| open.set(false)></div> })}
+            {move || dimmed.get().then(|| view! { <div class="catch dim" class:on=move || open.get() on:click=move |_| open.set(false)></div> })}
             // Always in the page, so that it can shrink away as well as pop out.
-            <div class="panel" class:open=move || open.get() role="dialog" aria-label="Settings">
+            <div class="panel" class:open=move || open.get() class:home=move || page.get() == Page::Home role="dialog" aria-label="Settings"
+                class:tuning=move || draft.get().is_some()
+                style=("--hi-h", move || draft.get().map(|c| c.0.to_string()))
+                style=("--hi-c", move || draft.get().map(|c| (f64::from(c.1.min(200)) / 1000.0).to_string()))>
                 <header class="sethead">
                     <button type="button" class="back" aria-label="Back to Settings" inner_html=LEFT
                         style:visibility=move || if page.get() == Page::Home { "hidden" } else { "" }
@@ -436,7 +502,13 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
                             confirm.set(false);
                             focus_soon(format!(".setrow[data-to={from}]"));
                         }></button>
-                    <h2>{move || page.get().title()}</h2>
+                    <h2>
+                        <span class="emblem" aria-hidden="true" inner_html=move || match page.get() {
+                            Page::Home => include_str!("../assets/logo.svg"),
+                            other => other.icon(),
+                        }></span>
+                        <span>{move || page.get().title()}</span>
+                    </h2>
                     <button type="button" class="back shut" aria-label="Close Settings" on:click=move |_| open.set(false)>"×"</button>
                 </header>
                 <div class="setpage home" style:display=move || if page.get() == Page::Home { "" } else { "none" }>
@@ -444,14 +516,16 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
                         .map(|(kind, pages)| view! {
                             <div class="setgroup" role="group" aria-label=kind>
                                 <h3>{kind}</h3>
-                                {pages.iter().map(|&to| view! {
-                                    <button type="button" class="setrow" data-to=to.id()
-                                        on:click=move |_| { page.set(to); message.set(""); focus_soon(".sethead .back".to_string()); }>
-                                        <span class="ico" inner_html=to.icon()></span>
-                                        <span class="lab"><span>{to.title()}</span><small>{move || said(state, to)}</small></span>
-                                        <span class="go" inner_html=RIGHT></span>
-                                    </button>
-                                }).collect_view()}
+                                <div class="settiles">
+                                    {pages.iter().map(|&to| view! {
+                                        <button type="button" class="setrow" class:wide={pages.len() == 1} data-to=to.id()
+                                            on:click=move |_| { page.set(to); message.set(""); focus_soon(".sethead .back".to_string()); }>
+                                            {art(state, to)}
+                                            <span class="lab"><span>{to.title()}</span><small>{move || said(state, to)}</small></span>
+                                            <span class="go" inner_html=RIGHT></span>
+                                        </button>
+                                    }).collect_view()}
+                                </div>
                             </div>
                         })}
                     <footer class="about">
@@ -468,33 +542,60 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
                     </label>
                     <p style:display=move || if state.with(|s| s.tinted) { "none" } else { "" }>"Switch this off to choose a highlight color."</p>
                     <div class="colors" style:display=move || if state.with(|s| !s.tinted) { "none" } else { "" }>
-                        <div class="wheel" aria-hidden="true"
-                            on:pointerdown=move |ev| pick(state, ev.offset_x(), ev.offset_y())
-                            on:pointermove=move |ev| if ev.buttons() == 1 { pick(state, ev.offset_x(), ev.offset_y()) }>
+                        <div class="wheel" aria-hidden="true" node_ref=wheel
+                            on:pointerdown=move |ev| if ev.button() == 0 {
+                                // Held on to, so that the drag carries on past the rim.
+                                if let Some(el) = wheel.get_untracked() {
+                                    let _ = el.set_pointer_capture(ev.pointer_id());
+                                }
+                                if let Some(c) = aim(wheel, &ev) {
+                                    draft.set(Some(c));
+                                }
+                            }
+                            on:pointermove=move |ev| if ev.buttons() == 1 && draft.get_untracked().is_some()
+                                && let Some(c) = aim(wheel, &ev)
+                            {
+                                draft.set(Some(c));
+                            }
+                            on:pointerup=move |_| let_go()
+                            on:pointercancel=move |_| let_go()
+                            on:lostpointercapture=move |_| let_go()>
                             // The chosen colour, where it sits.
                             <span class="spot"
-                                style:left=move || format!("{:.1}px", wheel_spot(state.with(|s| s.accent.unwrap_or(DEFAULT_SPOT))).0)
-                                style:top=move || format!("{:.1}px", wheel_spot(state.with(|s| s.accent.unwrap_or(DEFAULT_SPOT))).1)
+                                style:left=move || format!("{:.1}px", wheel_spot(chosen().unwrap_or(DEFAULT_SPOT)).0)
+                                style:top=move || format!("{:.1}px", wheel_spot(chosen().unwrap_or(DEFAULT_SPOT)).1)
                                 style:background=move || {
-                                    let (hue, chroma) = state.with(|s| s.accent.unwrap_or(DEFAULT_SPOT));
+                                    let (hue, chroma) = chosen().unwrap_or(DEFAULT_SPOT);
                                     format!("oklch(0.5 {} {hue})", f64::from(chroma.min(200)) / 1000.0)
                                 }></span>
                         </div>
-                        <label>"Hue"
+                        <label class="hue">"Hue"
                             <input type="range" min="0" max="359"
-                                prop:value=move || state.with(|s| s.accent.map_or(295, |a| a.0)).to_string()
+                                prop:value=move || chosen().map_or(295, |a| a.0).to_string()
                                 on:input:target=move |ev| if let Ok(h) = ev.target().value().parse() {
-                                    state.update(|s| s.accent = Some((h, s.accent.map_or(90, |a| a.1))));
-                                } />
+                                    draft.set(Some((h, held().map_or(90, |a| a.1))));
+                                }
+                                on:change=move |_| let_go()
+                                on:pointerup=move |_| let_go()
+                                on:pointercancel=move |_| let_go() />
                         </label>
-                        <label>"Strength"
+                        <label class="strength">"Strength"
                             <input type="range" min="0" max="170"
-                                prop:value=move || state.with(|s| s.accent.map_or(90, |a| a.1)).to_string()
+                                prop:value=move || chosen().map_or(90, |a| a.1).to_string()
                                 on:input:target=move |ev| if let Ok(c) = ev.target().value().parse() {
-                                    state.update(|s| s.accent = Some((s.accent.map_or(295, |a| a.0), c)));
-                                } />
+                                    draft.set(Some((held().map_or(295, |a| a.0), c)));
+                                }
+                                on:change=move |_| let_go()
+                                on:pointerup=move |_| let_go()
+                                on:pointercancel=move |_| let_go() />
                         </label>
-                        <button class="act" on:click=move |_| state.update(|s| s.accent = None)>"Use Default Color"</button>
+                        <button class="act" on:click=move |_| { draft.set(None); state.update(|s| s.accent = None); }>"Use Default Color"</button>
+                    </div>
+                    <div class="preview" aria-hidden="true">
+                        <span class="box"></span>
+                        <span class="words">"How a task looks"</span>
+                        <span class="dot" inner_html=crate::STAR_ICON></span>
+                        <span class="dot" inner_html=crate::SKIP_ICON></span>
                     </div>
                 </div>
                 <div class="setpage" data-page="effects" style:display=move || if page.get() == Page::Effects { "" } else { "none" }>
@@ -515,7 +616,8 @@ pub fn Controls(state: RwSignal<State>, theme: RwSignal<Theme>) -> impl IntoView
                 </div>
                 <div class="setpage" data-page="tasks" style:display=move || if page.get() == Page::Tasks { "" } else { "none" }>
                     <p>"Switch off anything you do not want to see or be counted."</p>
-                    {tasks()}
+                    // Made only while it is on show: a switch for every task is the slowest thing here.
+                    {move || listing.get().then(tasks)}
                 </div>
                 <div class="setpage" data-page="memory" style:display=move || if page.get() == Page::Memory { "" } else { "none" }>
                     <p>"Your ticks, hidden tasks, custom tasks and history are saved in this browser only."</p>

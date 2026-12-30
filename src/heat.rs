@@ -310,7 +310,7 @@ pub fn Heatmap(state: RwSignal<State>, now: RwSignal<i64>, open: RwSignal<bool>,
             <div class="trends" node_ref=dialog role="dialog" aria-modal="true" aria-label=move || title(weekly.get()) on:click=|ev| ev.stop_propagation()>
                 <div class="trendhead">
                     <h2>{move || title(weekly.get())}</h2>
-                    <button type="button" class="act" node_ref=close_button on:click=move |_| open.set(false)>"Close"</button>
+                    <button type="button" class="back shut" node_ref=close_button aria-label="Close" on:click=move |_| open.set(false)>"×"</button>
                 </div>
                 <div class="switch" role="group" aria-label="What the shading shows">
                     {choice(Show::Rate, "Completion Rate")}

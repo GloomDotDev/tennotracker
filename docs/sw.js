@@ -1,7 +1,7 @@
 // Offline use. postbuild.py fills in the files to keep and a fingerprint of them, so
 // every release gets its own cache and the one before it is thrown away.
-const CACHE = "tennotracker-" + "fb24d086ab574879";
-const FILES = ["./", "favicon.svg", "fonts/LICENSE-fontsource-inter.txt", "fonts/inter-latin-400-normal.woff2", "fonts/inter-latin-500-normal.woff2", "fonts/inter-latin-600-normal.woff2", "fonts/inter-latin-700-normal.woff2", "fonts/inter-latin-ext-400-normal.woff2", "fonts/inter-latin-ext-500-normal.woff2", "fonts/inter-latin-ext-600-normal.woff2", "fonts/inter-latin-ext-700-normal.woff2", "icons/apple-touch-icon.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "manifest.webmanifest", "style-ad6d3782311eee60.css", "tennotracker-740a36d97354bf41.js", "tennotracker-c21d7a3598c5a7ba_bg.wasm"];
+const CACHE = "tennotracker-" + "76fdcd08118202f3";
+const FILES = ["./", "favicon.svg", "fonts/LICENSE-fontsource-inter.txt", "fonts/inter-latin-400-normal.woff2", "fonts/inter-latin-500-normal.woff2", "fonts/inter-latin-600-normal.woff2", "fonts/inter-latin-700-normal.woff2", "fonts/inter-latin-ext-400-normal.woff2", "fonts/inter-latin-ext-500-normal.woff2", "fonts/inter-latin-ext-600-normal.woff2", "fonts/inter-latin-ext-700-normal.woff2", "icons/apple-touch-icon.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "manifest.webmanifest", "style-419b36fad669f3a4.css", "tennotracker-446e722e02380d9c_bg.wasm", "tennotracker-8b3af06d2cef66f3.js"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil((async () => {

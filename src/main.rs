@@ -1510,7 +1510,9 @@ fn row(
                             let (id, done, name, ally_id) = (swap_id.clone(), done.clone(), swap_name.clone(), ally_id2.clone());
                             view! {
                                 // The ally follows the pledge, so only the pledge can be swapped.
-                                <button class="tick" style:display=move || if done() || state.with(|s| pledge::is_ally(s, &ally_id)) { "none" } else { "" }
+                                // A ticked row keeps its buttons, switched off, so that it keeps its width.
+                                <button class="tick" style:display=move || if state.with(|s| pledge::is_ally(s, &ally_id)) { "none" } else { "" }
+                                    disabled=done
                                     aria-label=format!("Swap {name} for another") title="Swap pledge"
                                     on:click=move |_| swapping.0.update(|o| {
                                         *o = if o.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) };
@@ -1518,14 +1520,11 @@ fn row(
                                     inner_html=SWAP_ICON></button>
                             }
                         })}
-                        {move || (!done_btn()).then(|| {
-                            let (label, title, skip_name, skip) = (passed_label.clone(), passed_title.clone(), skip_name.clone(), skip.clone());
-                            view! {
-                                <button class="tick" on:click=skip disabled=locked
-                                    aria-label=move || if label() { format!("Stop skipping {skip_name}") } else { format!("{}: {skip_name}", skip_label(own)) }
-                                    title=move || if title() { "Stop skipping" } else { skip_label(own) }
-                                    inner_html=SKIP_ICON></button>
-                            }
+                        {(place != Place::Done).then(|| view! {
+                            <button class="tick" on:click=skip disabled=move || locked() || done_btn()
+                                aria-label=move || if passed_label() { format!("Stop skipping {skip_name}") } else { format!("{}: {skip_name}", skip_label(own)) }
+                                title=move || if passed_title() { "Stop skipping" } else { skip_label(own) }
+                                inner_html=SKIP_ICON></button>
                         })}
                     </div>
                     {undo_button(pending, key6)}
