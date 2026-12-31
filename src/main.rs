@@ -587,7 +587,7 @@ fn sky() -> impl IntoView {
                 let time = quick + next() * slow;
                 let delay = next() * time;
                 let low = low + next() * spread;
-                let style = format!("left:{x:.2}%;top:{y:.2}%;width:{size:.1}px;height:{size:.1}px;--low:{low:.2};animation-duration:{time:.1}s;animation-delay:-{delay:.1}s");
+                let style = format!("left:{x:.2}%;top:{y:.2}%;--s:{size:.1}px;--low:{low:.2};animation-duration:{time:.1}s;animation-delay:-{delay:.1}s");
                 view! { <i style=style></i> }
             })
             .collect_view();

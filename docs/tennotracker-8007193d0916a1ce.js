@@ -364,7 +364,7 @@ function __wbg_get_imports() {
             const ret = arg0.insertBefore(arg1, arg2);
             return ret;
         }, arguments); },
-        __wbg_install_b2a4562ae1620df7: function() { return handleError(function (arg0) {
+        __wbg_install_65a5fb465e73dee8: function() { return handleError(function (arg0) {
             const ret = tennoApp.install();
             const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len1 = WASM_VECTOR_LEN;
@@ -565,7 +565,7 @@ function __wbg_get_imports() {
         __wbg_preventDefault_cfb06b02e7406899: function(arg0) {
             arg0.preventDefault();
         },
-        __wbg_prompt_bba2b5d3fb21fd17: function() { return handleError(function () {
+        __wbg_prompt_9f85a74b30f9b28d: function() { return handleError(function () {
             tennoApp.prompt();
         }, arguments); },
         __wbg_querySelectorAll_bd785907acdf7800: function() { return handleError(function (arg0, arg1, arg2) {

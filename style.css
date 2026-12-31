@@ -121,10 +121,13 @@
   --sunk: inset 0 2px 5px rgb(0 0 0 / .24), inset 0 -1px 0 rgb(255 255 255 / .45);
   --thumb: inset 0 0 0 1px var(--sel-rim), inset 0 2px 0 rgb(255 255 255 / .14), 0 1px 2px rgb(0 0 0 / .28), 0 3px 7px -2px rgb(0 0 0 / .4);
   --lens: linear-gradient(170deg, rgb(0 0 0 / .14), transparent 34%, transparent 64%, rgb(0 0 0 / .34));
-  --space: radial-gradient(1px 1px at 9% 22%, var(--star), transparent), radial-gradient(1px 1px at 27% 74%, var(--star), transparent),
-    radial-gradient(1.5px 1.5px at 44% 18%, var(--star), transparent), radial-gradient(1px 1px at 58% 62%, var(--star), transparent),
-    radial-gradient(1px 1px at 69% 30%, var(--star), transparent), radial-gradient(1.5px 1.5px at 83% 80%, var(--star), transparent),
-    radial-gradient(1px 1px at 93% 44%, var(--star), transparent),
+  /* The same inked sky at the top of Settings: thin crossed strokes make its sparkles. */
+  --space: radial-gradient(9px 1.3px at 68% 34%, var(--star) 40%, transparent), radial-gradient(1.3px 9px at 68% 34%, var(--star) 40%, transparent),
+    radial-gradient(6px 1px at 52% 76%, var(--star) 40%, transparent), radial-gradient(1px 6px at 52% 76%, var(--star) 40%, transparent),
+    radial-gradient(5px 1px at 86% 70%, var(--star) 40%, transparent), radial-gradient(1px 5px at 86% 70%, var(--star) 40%, transparent),
+    radial-gradient(2px 2px at 9% 22%, var(--star) 50%, transparent), radial-gradient(1.6px 1.6px at 27% 74%, var(--star) 50%, transparent),
+    radial-gradient(2px 2px at 44% 18%, var(--star) 50%, transparent), radial-gradient(1.6px 1.6px at 58% 56%, var(--star) 50%, transparent),
+    radial-gradient(2.4px 2.4px at 78% 16%, var(--star) 50%, transparent), radial-gradient(1.6px 1.6px at 93% 44%, var(--star) 50%, transparent),
     radial-gradient(75% 130% at 88% -10%, color-mix(in oklab, var(--accent) 45%, transparent), transparent 70%),
     radial-gradient(60% 110% at 0% 110%, color-mix(in oklab, var(--accent) 30%, transparent), transparent 70%), #b8b8b8;
   --edge: color-mix(in oklab, var(--accent) 34%, #262626);
@@ -159,9 +162,9 @@ button { cursor: pointer; }
 .sky .layer { position: absolute; left: -12px; right: -12px; top: -12px; height: calc(100% + 264px); transition: translate .25s ease-out; }
 /* Fainter with distance. This is in each star's own colour: fading a whole sheet at once made it be drawn
    twice over on every frame. */
-.far i { --glint: color-mix(in srgb, var(--star) 60%, transparent); }
-.mid i { --glint: color-mix(in srgb, var(--star) 85%, transparent); }
-.sky i { position: absolute; border-radius: 50%; background: var(--glint, var(--star)); animation: twinkle ease-in-out infinite; }
+.far i { --speck: color-mix(in srgb, var(--star) 60%, transparent); }
+.mid i { --speck: color-mix(in srgb, var(--star) 85%, transparent); }
+.sky i { position: absolute; width: var(--s); height: var(--s); border-radius: 50%; background: var(--speck, var(--star)); animation: twinkle ease-in-out infinite; }
 .mid i { box-shadow: 0 0 3px color-mix(in srgb, var(--star) 55%, transparent); }
 .near i { box-shadow: 0 0 6px 1px color-mix(in srgb, var(--star) 45%, transparent); }
 @keyframes twinkle { 0%, 100% { opacity: var(--low); } 50% { opacity: 1; } }
@@ -486,10 +489,20 @@ li.merging.leaving { animation: merge 5s var(--since, 0ms) forwards; }
 .pinned li.back { animation: back .3s ease-out; }
 @keyframes back { from { opacity: 0; } }
 
-/* Light mode: quieter stars behind the text. */
-/* Small dark specks without a glow, quiet enough to leave the text easy to read. */
-:root[data-theme="light"] .sky i { box-shadow: none; animation-name: speck; }
-@keyframes speck { 0%, 100% { opacity: .08; } 50% { opacity: .6; } }
+/* Light mode is the night sky turned inside out: ink stars, big enough to be seen on the grey, the nearer ones cut
+   as four-point sparkles, with pools of light and shade behind them for depth. */
+:root[data-theme="light"] .sky {
+  background: radial-gradient(60% 40% at 84% 22%, rgb(255 255 255 / .6), transparent 70%),
+    radial-gradient(55% 36% at 4% 58%, rgb(255 255 255 / .45), transparent 70%),
+    radial-gradient(80% 50% at 90% 96%, rgb(0 0 0 / .13), transparent 70%),
+    radial-gradient(70% 55% at 82% 8%, color-mix(in srgb, var(--accent) var(--wash-a), transparent), transparent 70%),
+    radial-gradient(60% 60% at 8% 92%, color-mix(in srgb, var(--accent) var(--wash-b), transparent), transparent 70%); }
+:root[data-theme="light"] .sky i { width: calc(var(--s) * 2.1); height: calc(var(--s) * 2.1); box-shadow: none; animation-name: speck; }
+:root[data-theme="light"] .far i { --speck: color-mix(in srgb, var(--star) 80%, transparent); }
+:root[data-theme="light"] .mid i { --speck: var(--star); box-shadow: 0 0 5px 1px rgb(255 255 255 / .8); }
+:root[data-theme="light"] :is(.near i, .mid i:nth-child(2n), .far i:nth-child(7n)) { width: calc(var(--s) * 5.4); height: calc(var(--s) * 5.4); border-radius: 0; box-shadow: none;
+  clip-path: polygon(50% 0, 59% 41%, 100% 50%, 59% 59%, 50% 100%, 41% 59%, 0 50%, 41% 41%); }
+@keyframes speck { 0%, 100% { opacity: calc(var(--low) + .4); } 50% { opacity: 1; } }
 
 /* Five seconds to change your mind. A hidden row fizzles out; a skipped one shudders off to the right. */
 /* The buttons keep their room, unseen, and Undo sits over them, so the row stays the size it was. */
@@ -765,7 +778,7 @@ nav button, button.back, .change, .pager button, .pledge button, .swap button { 
 :root[data-still] li.leaving, :root[data-still] li.fizzle, :root[data-still] li.fizzle label, :root[data-still] li.slide, :root[data-still] .lists.going { animation: none !important; }
 :root[data-still] li.fizzle, :root[data-still] li.slide { opacity: .55; }
 :root[data-still] .sky i { opacity: .7; }
-:root[data-still][data-theme="light"] .sky i { opacity: .4; }
+:root[data-still][data-theme="light"] .sky i { opacity: .85; }
 
 /* Windows high contrast and the like swap in the system's colours and drop gradients and shadows,
    so whatever was told apart by fill alone needs telling apart again. */
