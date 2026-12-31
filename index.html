@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Tenno Tracker</title>
-  <meta name="theme-color" content="#141414" />
+  <meta name="theme-color" content="#383838" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="Tenno Tracker" />
@@ -47,7 +47,7 @@
       // The browser's own bar follows the light or dark look.
       const root = document.documentElement;
       const bar = () => document.querySelector("meta[name=theme-color]")
-        .setAttribute("content", root.getAttribute("data-theme") === "light" ? "#d0d0d0" : "#141414");
+        .setAttribute("content", root.getAttribute("data-theme") === "light" ? "#eeeeee" : "#383838");
       new MutationObserver(bar).observe(root, { attributeFilter: ["data-theme"] });
       bar();
 
